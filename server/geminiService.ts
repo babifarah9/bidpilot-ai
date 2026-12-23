@@ -140,7 +140,7 @@ export async function analyzeOpportunityPackage(
     companyProfile
   );
 
-  const cachedAnalysis = analysisCache.get(cacheKey);
+  const cachedAnalysis = process.env.MARKETPLACE_ENABLED === "true" ? undefined : analysisCache.get(cacheKey);
 
   if (cachedAnalysis) {
     console.log("Using cached grounded analysis:", cacheKey.substring(0, 12));
@@ -183,11 +183,11 @@ Return JSON adhering strictly to the schema.
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.6-flash",
       contents: prompt,
       config: {
-        systemInstruction: SYSTEM_INSTRUCTION_ANALYSIS,
         maxOutputTokens: 8192,
+        systemInstruction: SYSTEM_INSTRUCTION_ANALYSIS,
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
@@ -536,12 +536,14 @@ requirements: (rawData.requirements || []).map((r: any, idx: number) => ({
       disqualificationRisks: rawData.disqualificationRisks || []
     };
 
-    analysisCache.set(cacheKey, analysisResult);
-    console.log("Cached grounded analysis:", cacheKey.substring(0, 12));
+    if (process.env.MARKETPLACE_ENABLED !== "true") {
+      analysisCache.set(cacheKey, analysisResult);
+      console.log("Cached grounded analysis:", cacheKey.substring(0, 12));
+    }
 
     return analysisResult;
   } catch (error) {
-    console.error("Gemini opportunity analysis error:", error);
+    console.error("Gemini opportunity analysis error:", process.env.MARKETPLACE_ENABLED === "true" ? "Request failed" : error);
     throw new Error(`Failed to analyze opportunity package: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -582,11 +584,12 @@ Return JSON adhering strictly to the schema.
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.6-flash",
       contents: prompt,
       config: {
-temperature: 0,       
- systemInstruction: SYSTEM_INSTRUCTION_ANALYSIS,
+        maxOutputTokens: 8192,
+        temperature: 0,
+        systemInstruction: SYSTEM_INSTRUCTION_ANALYSIS,
         responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
@@ -679,7 +682,7 @@ temperature: 0,
       pricingNarrative: rawData.pricingNarrative || "Pricing submitted separately in Volume IV."
     };
   } catch (error) {
-    console.error("Gemini proposal generation error:", error);
+    console.error("Gemini proposal generation error:", process.env.MARKETPLACE_ENABLED === "true" ? "Request failed" : error);
     throw new Error(`Failed to generate proposal: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -714,9 +717,10 @@ Return JSON adhering strictly to the schema.
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3.6-flash",
+      model: process.env.GEMINI_MODEL || "gemini-3.6-flash",
       contents: prompt,
       config: {
+        maxOutputTokens: 8192,
         systemInstruction: SYSTEM_INSTRUCTION_ANALYSIS,
         responseMimeType: "application/json",
         responseSchema: {
@@ -774,7 +778,7 @@ Return JSON adhering strictly to the schema.
       keyRecommendations: rawData.keyRecommendations || ["Review all sections before final submission."]
     };
   } catch (error) {
-    console.error("Gemini proposal readiness review error:", error);
+    console.error("Gemini proposal readiness review error:", process.env.MARKETPLACE_ENABLED === "true" ? "Request failed" : error);
     throw new Error(`Failed to perform readiness review: ${error instanceof Error ? error.message : String(error)}`);
   }
 }

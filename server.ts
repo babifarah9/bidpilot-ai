@@ -2,6 +2,7 @@ import "dotenv/config";
 import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
+import { mountMarketplace } from "./server/marketplace/index.mjs";
 import { parseDocumentBuffer } from "./server/documentParser";
 import { analyzeOpportunityPackage, generateFullProposalDraft, runProposalReadinessReview } from "./server/geminiService";
 
@@ -9,9 +10,11 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;;
 
-  // Body parsers with high limit for document uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  // Marketplace authorization runs BEFORE expensive document body parsing.
+  const marketplaceEnabled = await mountMarketplace(app);
+  const bodyLimit = marketplaceEnabled ? "10mb" : "50mb";
+  app.use(express.json({ limit: bodyLimit }));
+  app.use(express.urlencoded({ limit: bodyLimit, extended: true }));
 
   // --- API ROUTES FIRST ---
 
@@ -46,9 +49,9 @@ async function startServer() {
         isScanned: parsed.isScanned
       });
     } catch (error) {
-      console.error("Error parsing document:", error);
+      console.error("Error parsing document:", marketplaceEnabled ? "Request failed" : error);
       return res.status(500).json({
-        error: error instanceof Error ? error.message : "Failed to parse document"
+        error: marketplaceEnabled ? "Failed to parse document" : error instanceof Error ? error.message : "Failed to parse document"
       });
     }
   });
@@ -76,11 +79,11 @@ async function startServer() {
         analysis: analysisResult
       });
     } catch (error) {
-      console.error("Error analyzing opportunity:", error);
+      console.error("Error analyzing opportunity:", marketplaceEnabled ? "Request failed" : error);
       return res.status(500).json({
   success: false,
   error:
-    error instanceof Error
+    !marketplaceEnabled && error instanceof Error
       ? error.message
       : "Opportunity analysis failed"
 });
@@ -107,9 +110,9 @@ async function startServer() {
         proposalDraft
       });
     } catch (error) {
-      console.error("Error generating proposal draft:", error);
+      console.error("Error generating proposal draft:", marketplaceEnabled ? "Request failed" : error);
       return res.status(500).json({
-        error: error instanceof Error ? error.message : "Failed to generate proposal draft"
+        error: marketplaceEnabled ? "Failed to generate proposal draft" : error instanceof Error ? error.message : "Failed to generate proposal draft"
       });
     }
   });
@@ -133,9 +136,9 @@ async function startServer() {
         readinessReview: review
       });
     } catch (error) {
-      console.error("Error running readiness review:", error);
+      console.error("Error running readiness review:", marketplaceEnabled ? "Request failed" : error);
       return res.status(500).json({
-        error: error instanceof Error ? error.message : "Failed to run readiness review"
+        error: marketplaceEnabled ? "Failed to run readiness review" : error instanceof Error ? error.message : "Failed to run readiness review"
       });
     }
   });
@@ -149,7 +152,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
+    // Never serve the server bundle or its source map as static assets.
+    app.use("/assets", express.static(path.join(distPath, "assets")));
     app.get("*", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
@@ -160,4 +164,4 @@ async function startServer() {
   });
 }
 
-startServer();
+startServer().catch(() => { console.error("BidPilot AI startup failed; verify configuration."); process.exit(1); });

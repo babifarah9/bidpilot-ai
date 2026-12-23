@@ -68,6 +68,7 @@ export default function App() {
     setActiveTab('progress');
 
     let analysisResult = null;
+    let analysisError = "Opportunity analysis failed. Please try again.";
 
     try {
       const res = await fetch('/api/analyze-opportunity', {
@@ -85,6 +86,8 @@ export default function App() {
       const data = await res.json();
       if (data.success && data.analysis) {
         analysisResult = data.analysis;
+      } else if (typeof data.error === "string") {
+        analysisError = data.error;
       }
     } catch (err) {
       console.error('Error analyzing opportunity:', err);
@@ -94,9 +97,7 @@ export default function App() {
   setIsAnalyzing(false);
   setActiveTab('upload');
 
-  alert(
-    'Opportunity analysis failed. BidPilot could not obtain a grounded analysis from Gemini. Please try again.'
-  );
+  alert(analysisError);
 
   return;
 }
@@ -145,18 +146,16 @@ export default function App() {
         );
         setActiveTab('proposal');
       } else {
-        throw new Error("Invalid proposal response");
+        throw new Error(data.error || "Proposal generation failed.");
       }
     } catch (err) {
-      console.error('Error generating proposal, applying template fallback:', err);
-      setOpportunities((prev) =>
-        prev.map((o) =>
-          o.id === activeOpportunity.id
-            ? { ...o, proposalDraft: DEMO_PROPOSAL }
-            : o
-        )
-      );
-      setActiveTab('proposal');
+      console.error('Proposal generation failed.');
+      if (activeOpportunity.isDemo) {
+        setOpportunities((prev) => prev.map((o) => o.id === activeOpportunity.id ? { ...o, proposalDraft: DEMO_PROPOSAL } : o));
+        setActiveTab('proposal');
+      } else {
+        alert(err instanceof Error ? err.message : 'Proposal generation failed.');
+      }
     } finally {
       setIsGeneratingProposal(false);
     }
@@ -201,7 +200,7 @@ export default function App() {
         body: JSON.stringify({
           companyProfile,
           analysis: activeOpportunity.analysis,
-          customInstruction: `Refine Section '${targetSection.title}': ${instruction}`
+          additionalNotes: `Refine Section '${targetSection.title}': ${instruction}`
         })
       });
 
@@ -214,9 +213,11 @@ export default function App() {
               : o
           )
         );
+      } else {
+        alert(data.error || 'Proposal refinement failed.');
       }
     } catch (err) {
-      console.error('Error refining section:', err);
+      alert('Proposal refinement failed. Please try again.');
     } finally {
       setIsGeneratingProposal(false);
     }
@@ -270,9 +271,11 @@ export default function App() {
               : o
           )
         );
+      } else {
+        alert(data.error || 'Readiness review failed.');
       }
     } catch (err) {
-      console.error('Error running readiness review:', err);
+      alert('Readiness review failed. Please try again.');
     } finally {
       setIsReviewingReadiness(false);
     }

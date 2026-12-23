@@ -1,0 +1,121 @@
+import test, { before, after } from "node:test";
+import assert from "node:assert/strict";
+import express from "express";
+import { PGlite } from "@electric-sql/pglite";
+import { SCHEMA, createStore, digest, token, hashPassword, verifyPassword, resolvedBuyer, parseLicenseEvent } from "../server/marketplace/core.mjs";
+import { configuration, createQueueSync, installRoutes } from "../server/marketplace/index.mjs";
+const productCode="test-product-code", productId="prod-test", accountId="111111111111", sellerAccountId="222222222222";
+const licenseArn="arn:aws:license-manager:us-east-1:222222222222:license:l-abc";
+const config={productCode,productId,sellerAccountId,origin:"https://bidpilot.test",aiEnabled:true,accountAiLimit:2,globalAiLimit:3,accountParseLimit:2,globalParseLimit:3};
+let db, store;
+before(async()=>{db=new PGlite(); await db.exec(SCHEMA); store=createStore(db,productCode);});
+after(async()=>{await db.close();});
+function awsEvent(type,time,overrides={}) {
+  return {id:token(),"detail-type":type,source:"aws.agreement-marketplace",account:sellerAccountId,time,detail:{catalog:"AWSMarketplace",product:{id:productId,code:productCode},license:{arn:licenseArn},acceptor:{accountId}},...overrides};
+}
+const event=(state,time)=>parseLicenseEvent(awsEvent(state==="active"?"License Updated - Manufacturer":"License Deprovisioned - Manufacturer",time),config);
+const testEpoch=Date.now()-100000;
+const time=n=>new Date(testEpoch+n*1000).toISOString();
+
+test("Marketplace remains disabled unless explicitly enabled; missing config fails closed",()=>{
+  assert.equal(configuration({}),null);
+  assert.throws(()=>configuration({MARKETPLACE_ENABLED:"true"}));
+});
+test("ResolveCustomer validates product, account, and license; no legacy identifier",()=>{
+  const data={CustomerAWSAccountId:accountId,LicenseArn:licenseArn,ProductCode:productCode};
+  assert.deepEqual(resolvedBuyer(data,productCode),{accountId,licenseArn,productCode});
+  assert.throws(()=>resolvedBuyer({...data,ProductCode:"wrong"},productCode));
+  assert.throws(()=>resolvedBuyer({...data,CustomerAWSAccountId:"invalid"},productCode));
+  assert.throws(()=>resolvedBuyer({...data,LicenseArn:undefined},productCode));
+});
+test("passwords are salted, verified, and not stored in plaintext",async()=>{
+  const p="test-password-long";
+  const a=await hashPassword(p),b=await hashPassword(p);
+  assert.notEqual(a,b); assert.notEqual(a,p);
+  assert.equal(await verifyPassword(p,a),true);
+  assert.equal(await verifyPassword("wrong-password",a),false);
+  assert.equal(await verifyPassword(p,null),false);
+});
+test("registration is single-use, creates a pending buyer, and does not activate upon ResolveCustomer",async()=>{
+  const identity={accountId,licenseArn,productCode};
+  assert.equal(await store.beginRegistration(identity,digest("aws-token"),digest("ticket")),"new");
+  assert.equal(await store.beginRegistration(identity,digest("aws-token"),digest("other-ticket")),"replayed");
+  const buyer=await store.completeRegistration(digest("ticket"),"test@example.com",await hashPassword("long-test-password"));
+  assert.equal(buyer.aws_account_id,accountId);
+  assert.equal(await store.completeRegistration(digest("ticket"),"other@example.com","invalid"),null);
+  await store.session(accountId,digest("session"));
+  assert.equal((await store.getSession(digest("session"))).active,false);
+  assert.equal(await store.beginRegistration(identity,digest("new-token"),digest("new-ticket")),"existing");
+});
+test("license event schema rejects spoofed seller and ignores unrelated product",()=>{
+  const good=awsEvent("License Updated - Manufacturer",time(1));
+  assert.equal(parseLicenseEvent(good,config).state,"active");
+  assert.throws(()=>parseLicenseEvent({...good,account:"333333333333"},config));
+  assert.equal(parseLicenseEvent({...good,detail:{...good.detail,product:{id:"unrelated",code:"other"}}},config),null);
+});
+test("event ordering, duplicate delivery and revocation are safe",async()=>{
+  await store.applyEvent(event("active",time(2)));
+  assert.equal((await store.getSession(digest("session"))).active,true);
+  await store.applyEvent(event("revoked",time(3)));
+  await store.applyEvent(event("active",time(2))); // late replay
+  await store.applyEvent(event("active",time(3))); // tie cannot reinstate
+  assert.equal((await store.getSession(digest("session"))).active,false);
+  await store.applyEvent(event("active",time(4)));
+  assert.equal((await store.getSession(digest("session"))).active,true);
+});
+test("queue processes before acknowledging, and old checkpoint blocks access",async()=>{
+  let pending=[{Body:JSON.stringify(awsEvent("License Updated - Manufacturer",time(5))),ReceiptHandle:"receipt"}],removed=[];
+  const queue={receive:async()=>pending.splice(0),remove:async r=>removed.push(r)};
+  const sync=createQueueSync(store,config,queue);
+  await sync.refresh(); assert.deepEqual(removed,["receipt"]); assert.ok(await store.lastSync());
+  const old=createQueueSync({...store,lastSync:async()=>new Date(Date.now()-13*86400_000)},config,queue);
+  await assert.rejects(old.refresh(),/checkpoint too old/);
+});
+test("database quota limits per customer and total, including concurrency",async()=>{
+  const results=await Promise.all(Array.from({length:5},()=>store.reserve(accountId,"unit-test",2,3)));
+  assert.equal(results.filter(Boolean).length,2);
+  assert.equal(await store.reserve("333333333333","unit-test",2,3),true);
+  assert.equal(await store.reserve("444444444444","unit-test",2,3),false);
+});
+test("HTTP lifecycle: token validation, registration, pending access, active access, quota, CSRF, revocation and signout",async t=>{
+  const newAccount="555555555555",newLicense="arn:aws:license-manager:us-east-1:222222222222:license:l-http";
+  const app=express(); let failSync=false;
+  installRoutes(app,config,store,async raw=>{
+    if(raw!=="valid-token") throw new Error("bad token");
+    return {CustomerAWSAccountId:newAccount,LicenseArn:newLicense,ProductCode:productCode};
+  },{refresh:async()=>{if(failSync) throw new Error("SQS unavailable");}},{secureCookies:false});
+  app.use(express.json());
+  app.post("/api/analyze-opportunity",(req,res)=>res.json({success:true}));
+  app.get("/",(req,res)=>res.send("app"));
+  const server=app.listen(0,"127.0.0.1");
+  await new Promise(r=>server.once("listening",r));
+  t.after(()=>new Promise(r=>server.close(r)));
+  const base="http://127.0.0.1:"+server.address().port;
+  let cookie="";
+  const get=path=>fetch(base+path,{redirect:"manual",headers:{cookie}});
+  const post=(path,body,origin=config.origin)=>fetch(base+path,{method:"POST",redirect:"manual",headers:{"content-type":"application/x-www-form-urlencoded",origin,cookie},body:new URLSearchParams(body)});
+  assert.equal((await get("/")).status,303);
+  assert.equal((await post("/api/analyze-opportunity",{})).status,401);
+  assert.equal((await post("/aws-marketplace/register",{"x-amzn-marketplace-token":"invalid"})).status,400);
+  const reg=await post("/aws-marketplace/register",{"x-amzn-marketplace-token":"valid-token"},"https://aws.amazon.com");
+  assert.equal(reg.status,303); assert.equal(reg.headers.get("location"),"/aws-marketplace/complete");
+  cookie=reg.headers.get("set-cookie").split(";")[0];
+  assert.equal((await post("/aws-marketplace/complete",{email:"new@example.com",password:"new-password-long",notice:"yes"},"https://attacker.test")).status,403);
+  const complete=await post("/aws-marketplace/complete",{email:"new@example.com",password:"new-password-long",notice:"yes"});
+  assert.equal(complete.status,303);
+  const cookies=complete.headers.getSetCookie(); cookie=cookies.find(c=>c.startsWith("bp_marketplace_session=")).split(";")[0];
+  assert.equal((await post("/api/analyze-opportunity",{})).status,403);
+  await store.applyEvent({accountId:newAccount,licenseArn:newLicense,productCode,state:"active",at:time(6),id:"http-active"});
+  assert.equal((await get("/")).status,200);
+  assert.equal((await post("/api/analyze-opportunity",{},"https://attacker.test")).status,403);
+  assert.equal((await post("/api/analyze-opportunity",{})).status,200);
+  assert.equal((await post("/api/analyze-opportunity",{})).status,200);
+  assert.equal((await post("/api/analyze-opportunity",{})).status,429);
+  failSync=true;
+  assert.equal((await post("/api/analyze-opportunity",{})).status,503);
+  failSync=false;
+  await store.applyEvent({accountId:newAccount,licenseArn:newLicense,productCode,state:"revoked",at:time(7),id:"http-revoked"});
+  assert.equal((await post("/api/analyze-opportunity",{})).status,403);
+  assert.equal((await post("/marketplace/logout",{})).status,303);
+  assert.equal((await post("/api/analyze-opportunity",{})).status,401);
+});

@@ -18,3 +18,7 @@ View your app in AI Studio: https://ai.studio/apps/e23890f9-05c0-48d8-a013-92121
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
 3. Run the app:
    `npm run dev`
+
+## AWS Marketplace free edition
+
+See [the integration and deployment checklist](docs/aws-marketplace-free.md). Marketplace mode is disabled by default.

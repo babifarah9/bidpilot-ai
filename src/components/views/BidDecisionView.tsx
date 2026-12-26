@@ -66,7 +66,7 @@ export const BidDecisionView: React.FC<Props> = ({
       : ["Company capability matches solicitation criteria."]
   );
   if (strengths.length === 0) {
-    strengths.push("Mandatory qualification criteria met based on uploaded documents.");
+    strengths.push("No requirements are verified as met yet.");
   }
 
   const gaps = fit.gaps || (
@@ -86,13 +86,13 @@ export const BidDecisionView: React.FC<Props> = ({
       title: 'Technical Capability Match',
       weight: '25%',
       score: fit.technicalMatchScore ?? fit.technicalCapabilityScore ?? 80,
-      description: 'Cloud architecture, DevSecOps pipelines, EHR integration experience.'
+      description: 'Technical capabilities supported by the company profile.'
     },
     {
       title: 'Past Performance & Corporate Experience',
       weight: '15%',
       score: fit.pastPerformanceScore ?? 80,
-      description: 'Relevance of prior federal and healthcare IT contracts.'
+      description: 'Relevant, documented prior project experience.'
     },
     {
       title: 'Commercial & Pricing Attractiveness',
@@ -144,7 +144,7 @@ export const BidDecisionView: React.FC<Props> = ({
             <span className="text-xl text-slate-400">/ 100</span>
           </div>
           <p className="text-xs text-slate-300 max-w-xl">
-            {analysis.executiveAssessment || "Deterministic evaluation calculated based on uploaded solicitation documents."}
+            {analysis.recommendedBidStrategy || "Review the compliance matrix for evidence and unresolved requirements."}
           </p>
         </div>
 

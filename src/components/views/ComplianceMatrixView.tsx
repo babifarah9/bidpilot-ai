@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ComplianceRequirement, RequirementStatus } from '../../types';
+import { REQUIREMENT_CATEGORIES, REQUIREMENT_STATUSES } from '../../utils/qualification';
 import { CheckSquare, Filter, Search, CheckCircle2, AlertTriangle, XCircle, HelpCircle, FileText, Sparkles } from 'lucide-react';
 
 type Props = {
@@ -34,7 +35,7 @@ export const ComplianceMatrixView: React.FC<Props> = ({ requirements }) => {
       case 'NOT MET':
         return <span className="px-2.5 py-1 bg-rose-100 text-rose-900 border border-rose-300 font-bold text-[10px] rounded uppercase inline-flex items-center gap-1"><XCircle className="w-3 h-3 text-rose-600" /> NOT MET</span>;
       default:
-        return <span className="px-2.5 py-1 bg-slate-100 text-slate-800 border border-slate-300 font-bold text-[10px] rounded uppercase inline-flex items-center gap-1"><HelpCircle className="w-3 h-3 text-slate-500" /> REVIEW REQUIRED</span>;
+        return <span className="px-2.5 py-1 bg-slate-100 text-slate-800 border border-slate-300 font-bold text-[10px] rounded uppercase inline-flex items-center gap-1"><HelpCircle className="w-3 h-3 text-slate-500" /> {status === "UNKNOWN" ? "UNKNOWN" : "REVIEW REQUIRED"}</span>;
     }
   };
 
@@ -72,13 +73,7 @@ export const ComplianceMatrixView: React.FC<Props> = ({ requirements }) => {
               onChange={(e) => setFilterCategory(e.target.value)}
             >
               <option value="ALL">All Categories</option>
-              <option value="Eligibility">Eligibility</option>
-              <option value="Technical">Technical</option>
-              <option value="Management">Management</option>
-              <option value="Staffing">Staffing</option>
-              <option value="Past Performance">Past Performance</option>
-              <option value="Security">Security</option>
-              <option value="Financial">Financial</option>
+              {REQUIREMENT_CATEGORIES.map(category => <option key={category} value={category}>{category}</option>)}
             </select>
           </div>
 
@@ -89,10 +84,7 @@ export const ComplianceMatrixView: React.FC<Props> = ({ requirements }) => {
             onChange={(e) => setFilterStatus(e.target.value)}
           >
             <option value="ALL">All Statuses</option>
-            <option value="MET">MET</option>
-            <option value="PARTIALLY MET">PARTIALLY MET</option>
-            <option value="NOT MET">NOT MET</option>
-            <option value="HUMAN REVIEW REQUIRED">HUMAN REVIEW REQUIRED</option>
+            {REQUIREMENT_STATUSES.map(status => <option key={status} value={status}>{status}</option>)}
           </select>
 
           {/* Mandatory Checkbox */}

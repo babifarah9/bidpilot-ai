@@ -108,7 +108,7 @@ export type ComplianceRequirement = {
   id: string;
   requirementId: string;
   requirement: string;
-  category: 'Eligibility' | 'Technical' | 'Management' | 'Staffing' | 'Past Performance' | 'Security' | 'Financial' | 'Formatting & Submission';
+  category: 'Eligibility' | 'Technical' | 'Management' | 'Staffing' | 'Past Performance' | 'Security' | 'Financial' | 'Formatting & Submission' | 'Delivery' | 'Staffing / Past Performance' | 'Other';
   isMandatory: boolean;
   status: RequirementStatus;
   companyEvidence: string;

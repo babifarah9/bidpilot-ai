@@ -6,6 +6,7 @@ import { mountMarketplace } from "./server/marketplace/index.mjs";
 import { DocumentParseError, parseDocumentBuffer } from "./server/documentParser";
 import { isDocumentReady } from "./src/utils/documentProcessing";
 import { isSyntheticTestPackage, syntheticTestInput } from "./src/utils/syntheticAiTest";
+import { AnalysisFailure } from "./server/syntheticAnalysis";
 import { analyzeOpportunityPackage, generateFullProposalDraft, runProposalReadinessReview } from "./server/geminiService";
 
 async function startServer() {
@@ -99,10 +100,9 @@ async function startServer() {
       console.error("Error analyzing opportunity:", marketplaceEnabled ? "Request failed" : error);
       return res.status(500).json({
   success: false,
-  error:
-    !marketplaceEnabled && error instanceof Error
-      ? error.message
-      : "Opportunity analysis failed"
+  error: error instanceof AnalysisFailure
+      ? error.userMessage + " (" + error.code + ")"
+      : "Opportunity analysis failed (BP-AI-SERVER)"
 });
     }
   });

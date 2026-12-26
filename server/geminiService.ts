@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { syntheticAnalysisSchema, syntheticAnalysisTask, validateSyntheticResponse, classifyAnalysisFailure } from "./syntheticAnalysis";
 import { REQUIREMENT_STATUSES, REQUIREMENT_CATEGORIES, normalizeStatus, normalizeCategory, calculateQualification } from "../src/utils/qualification";
 import { GoogleGenAI, Type } from "@google/genai";
 import { CompanyProfile, OpportunityDocument, OpportunityAnalysis, ComplianceRequirement, AmendmentItem, ConflictItem, MissingDocumentItem, FitScoreBreakdown, ProposalData, ReadinessReview, DocumentType } from "../src/types";
@@ -132,7 +133,8 @@ export async function analyzeOpportunityPackage(
   opportunityTitle: string,
   solicitationNumber: string,
   documents: OpportunityDocument[],
-  companyProfile: CompanyProfile
+  companyProfile: CompanyProfile,
+  generate: (request: Parameters<typeof ai.models.generateContent>[0]) => Promise<Pick<Awaited<ReturnType<typeof ai.models.generateContent>>, "text" | "candidates">> = request => ai.models.generateContent(request)
 ): Promise<OpportunityAnalysis> {
   const cacheKey = createAnalysisCacheKey(
     opportunityTitle,
@@ -159,6 +161,7 @@ ${contentSnippet.substring(0, 4000)}
 `;
   }).join("\n\n");
 
+  const syntheticTest = process.env.MARKETPLACE_ENABLED === "true" && process.env.MARKETPLACE_AI_TEST_MODE === "true";
   const prompt = `
 Analyze the following multi-document procurement opportunity package for ${opportunityTitle} (Solicitation #${solicitationNumber}).
 Compare it thoroughly against the provided Company Profile.
@@ -175,22 +178,24 @@ TASK:
 3. Identify conflicts between documents.
 4. Detect missing referenced procurement documents.
 5. Extract top 10-15 concise key compliance requirements across Eligibility, Technical, Staffing, Past Performance, Security, Financial, and Formatting. Keep summaries short (1-2 sentences each).
-6. Use exactly the schema's requirement status labels. MET means the supplied profile or actual artifacts explicitly support the entire requirement (not merely that a draft could be generated). PARTIALLY MET means some support but a material gap. NOT MET means a required artifact, credential or named personnel is absent or the evidence explicitly fails. UNKNOWN or HUMAN REVIEW REQUIRED means uncertain or unverified. Never call a requirement MET when evidence is missing. Use exactly the permitted category labels.
+6. Use exactly these requirement status labels: ${REQUIREMENT_STATUSES.join(', ')}. MET means the supplied profile or actual artifacts explicitly support the entire requirement (not merely that a draft could be generated). PARTIALLY MET means some support but a material gap. NOT MET means a required artifact, credential or named personnel is absent or the evidence explicitly fails. UNKNOWN or HUMAN REVIEW REQUIRED means uncertain or unverified. Never call a requirement MET when evidence is missing. Use exactly these category labels: ${REQUIREMENT_CATEGORIES.join(', ')}.
 7. Evaluate component fit alignment scores (0 to 100); the application computes the binding recommendation independently.
 8. Provide an executive assessment describing evidence and gaps, not an independent recommendation to bid or proceed. Provide estimates as estimates, and remediation actions. The application derives the strategy from the deterministic decision.
 
+${syntheticTest ? syntheticAnalysisTask : ""}
 Return JSON adhering strictly to the schema.
 `;
 
+  let stage: "provider" | "response" | "mapping" = "provider";
   try {
-    const response = await ai.models.generateContent({
+    const response = await generate({
       model: process.env.GEMINI_MODEL || "gemini-3.6-flash",
       contents: prompt,
       config: {
         maxOutputTokens: 8192,
         systemInstruction: SYSTEM_INSTRUCTION_ANALYSIS,
         responseMimeType: "application/json",
-        responseSchema: {
+        responseSchema: syntheticTest ? syntheticAnalysisSchema : {
           type: Type.OBJECT,
           properties: {
             title: { type: Type.STRING },
@@ -324,20 +329,12 @@ Return JSON adhering strictly to the schema.
       }
     });
 
-    const text = response.text || "{}";
-    const syntheticTest = process.env.MARKETPLACE_ENABLED === "true" && process.env.MARKETPLACE_AI_TEST_MODE === "true";
-    const rawData = syntheticTest ? JSON.parse(text) : safeParseJson<any>(text, {});
-    if (syntheticTest) {
-      const ids = new Set(Array.isArray(rawData?.requirements) ? rawData.requirements
-        .filter((r: any) => r?.isMandatory === true && typeof r.requirement === "string" && r.requirement.trim() && r.sourcePage)
-        .map((r: any) => r.requirementId) : []);
-      if (rawData?.solicitationNumber !== "TEST-2027-001" ||
-        !["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05"].every(id => ids.has(id)) ||
-        Date.parse(rawData.governingSubmissionDeadline) !== Date.parse("2027-01-29T17:00:00-05:00")) {
-        console.warn("Synthetic Gemini test result failed fixture validation");
-        throw new Error("Synthetic analysis did not return the expected solicitation, deadline and five mandatory requirements.");
-      }
-    }
+    stage = "response";
+    const text = response.text || "";
+    const rawData = syntheticTest
+      ? validateSyntheticResponse(text, response.candidates?.[0]?.finishReason)
+      : safeParseJson<any>(text, {});
+    stage = "mapping";
 
     // Canonicalize before scoring and before returning any rows to the UI.
     const requirements: ComplianceRequirement[] = (Array.isArray(rawData.requirements) ? rawData.requirements : []).map((r: any, idx: number) => ({
@@ -451,8 +448,8 @@ requirements,
       })),
       
       pricingFields: pricingFields,
-      proposalEffortEstimate: rawData.proposalEffortEstimate || "40 Hours",
-      estimatedPreparationCost: rawData.estimatedPreparationCost || "$10,000",
+      proposalEffortEstimate: rawData.proposalEffortEstimate || "Not estimated",
+      estimatedPreparationCost: rawData.estimatedPreparationCost || "Not estimated",
       recommendedBidStrategy: qualification.strategy,
       disqualificationRisks: rawData.disqualificationRisks || []
     };
@@ -464,11 +461,9 @@ requirements,
 
     return analysisResult;
   } catch (error) {
-    const status = Number((error as any)?.status);
-    console.error("Gemini opportunity analysis error:", process.env.MARKETPLACE_ENABLED === "true"
-      ? (Number.isInteger(status) && status >= 400 && status < 600 ? `Provider HTTP ${status}` : "Request failed")
-      : error);
-    throw new Error(`Failed to analyze opportunity package: ${error instanceof Error ? error.message : String(error)}`);
+    const failure = classifyAnalysisFailure(error, stage);
+    console.error("Gemini opportunity analysis error:", process.env.MARKETPLACE_ENABLED === "true" ? failure.code : error);
+    throw failure;
   }
 }
 

@@ -95,11 +95,17 @@ test("HTTP lifecycle: token validation, registration, pending access, active acc
   const get=path=>fetch(base+path,{redirect:"manual",headers:{cookie}});
   const post=(path,body,origin=config.origin)=>fetch(base+path,{method:"POST",redirect:"manual",headers:{"content-type":"application/x-www-form-urlencoded",origin,cookie},body:new URLSearchParams(body)});
   assert.equal((await get("/")).status,303);
+  assert.equal((await get("/marketplace/login")).headers.get("referrer-policy"),"same-origin");
+  const invalidCredentials={email:"not-a-user@example.invalid",password:"this-is-a-synthetic-test"};
+  assert.equal((await post("/marketplace/login",invalidCredentials,"null")).status,403);
+  assert.equal((await post("/marketplace/login",invalidCredentials,"https://attacker.test")).status,403);
+  assert.equal((await post("/marketplace/login",invalidCredentials)).status,401);
   assert.equal((await post("/api/analyze-opportunity",{})).status,401);
   assert.equal((await post("/aws-marketplace/register",{"x-amzn-marketplace-token":"invalid"})).status,400);
   const reg=await post("/aws-marketplace/register",{"x-amzn-marketplace-token":"valid-token"},"https://aws.amazon.com");
   assert.equal(reg.status,303); assert.equal(reg.headers.get("location"),"/aws-marketplace/complete");
   cookie=reg.headers.get("set-cookie").split(";")[0];
+  assert.equal((await get("/aws-marketplace/complete")).headers.get("referrer-policy"),"same-origin");
   assert.equal((await post("/aws-marketplace/complete",{email:"new@example.com",password:"new-password-long",notice:"yes"},"https://attacker.test")).status,403);
   const complete=await post("/aws-marketplace/complete",{email:"new@example.com",password:"new-password-long",notice:"yes"});
   assert.equal(complete.status,303);

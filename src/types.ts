@@ -97,6 +97,7 @@ export type OpportunityDocument = {
     headers: string[];
   }>;
   textContent?: string;
+  processingError?: string;
   isScanned?: boolean;
   isSpreadsheet?: boolean;
 };

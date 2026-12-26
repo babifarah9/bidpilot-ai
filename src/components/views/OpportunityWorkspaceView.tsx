@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { OpportunityDocument, DocumentType } from '../../types';
+import { documentParseUpdate, isDocumentReady } from '../../utils/documentProcessing';
 import { 
   Upload, 
   FileText, 
@@ -28,7 +29,7 @@ type Props = {
   setIssuingOrganization: (org: string) => void;
   documents: OpportunityDocument[];
   setDocuments: React.Dispatch<React.SetStateAction<OpportunityDocument[]>>;
-  onStartAnalysis: () => void;
+  onStartAnalysis: (docs: OpportunityDocument[]) => void;
   isAnalyzing: boolean;
 };
 
@@ -78,6 +79,9 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploading = useRef(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const hasUnreadyDocuments = documents.some(doc => !isDocumentReady(doc));
 
   const formatFileSize = (bytes: number) => {
     if (bytes < 1024) return bytes + ' B';
@@ -86,7 +90,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
   };
 
   const handleFileSelect = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+    if (!files || files.length === 0 || uploading.current) return;
     setUploadError(null);
 
     const allowedExtensions = ['pdf', 'docx', 'xlsx', 'xls', 'csv'];
@@ -123,6 +127,10 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
 
     if (validBatch.length === 0) return;
 
+    // Process one file at a time to avoid memory spikes on the free instance.
+    uploading.current = true;
+    setIsUploading(true);
+
     // Instantly display all selected valid files in the queue as 'PROCESSING'
     const pendingDocs: OpportunityDocument[] = validBatch.map(({ file, ext, id, initialClass }) => ({
       id,
@@ -143,78 +151,56 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
       fileInputRef.current.value = '';
     }
 
-    // Parse all files concurrently with fast timeout fallback for sub-2-second response
-    await Promise.all(
-      validBatch.map(async ({ file, id }) => {
-        const estPageCount = Math.max(1, Math.round(file.size / 30000));
-        
+    try {
+      for (const { file, id, ext } of validBatch) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const controller = new AbortController();
         try {
-          const fetchPromise = (async () => {
-            const base64 = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => {
-                const res = reader.result as string;
-                resolve(res.split(',')[1] || '');
-              };
-              reader.onerror = () => reject(new Error('Failed to read file'));
-              reader.readAsDataURL(file);
-            });
-
-            const res = await fetch('/api/parse-document', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ filename: file.name, fileBase64: base64 })
-            });
-
-            if (!res.ok) throw new Error('API parse failed');
-            return await res.json();
-          })();
-
-          // 2.5s maximum wait time for document parse API
-          const timeoutPromise = new Promise<any>((resolve) => {
-            setTimeout(() => {
-              resolve({
-                success: true,
-                pageCount: estPageCount,
-                textContent: `[Uploaded document: ${file.name}]`,
-                isScanned: false
-              });
-            }, 2500);
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const result = String(reader.result ?? '');
+              resolve(result.split(',')[1] || '');
+            };
+            reader.onerror = () => reject(new Error('Failed to read file.'));
+            reader.readAsDataURL(file);
           });
-
-          const parsed = await Promise.race([fetchPromise, timeoutPromise]);
-
-          setDocuments((prev) =>
-            prev.map((doc) => {
-              if (doc.id !== id) return doc;
-              return {
-                ...doc,
-                pageCount: parsed.pageCount || estPageCount,
-                sheetCount: parsed.sheetCount,
-                sheetsData: parsed.sheetsData,
-                textContent: parsed.textContent || `[Uploaded document: ${file.name}]`,
-                isScanned: Boolean(parsed.isScanned),
-                processingStatus: 'COMPLETED'
-              };
-            })
-          );
+          // Free hosting can need time to wake up. Wait for an actual result.
+          timer = setTimeout(() => controller.abort(), 90_000);
+          const res = await fetch('/api/parse-document', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ filename: file.name, fileBase64: base64 }),
+            signal: controller.signal
+          });
+          const parsed = await res.json().catch(() => null);
+          if (!res.ok) {
+            const fallback = res.status === 413 ? 'File is too large for this service.' : 'Document extraction failed. Please retry.';
+            throw new Error(typeof parsed?.error === 'string' ? parsed.error : fallback);
+          }
+          const update = documentParseUpdate(parsed, ext);
+          setDocuments(prev => prev.map(doc => doc.id === id ? { ...doc, ...update } : doc));
         } catch (err) {
-          console.warn(`Fallback parsing applied for ${file.name}:`, err);
-          setDocuments((prev) =>
-            prev.map((doc) =>
-              doc.id === id
-                ? {
-                    ...doc,
-                    pageCount: estPageCount,
-                    textContent: `[Document ${file.name}]`,
-                    processingStatus: 'COMPLETED'
-                  }
-                : doc
-            )
-          );
+          const message = controller.signal.aborted
+            ? 'Document extraction timed out. Remove this file and retry.'
+            : err instanceof Error ? err.message : 'Document extraction failed. Please retry.';
+          setDocuments(prev => prev.map(doc => doc.id === id ? {
+            ...doc,
+            pageCount: undefined,
+            sheetCount: undefined,
+            sheetsData: undefined,
+            textContent: undefined,
+            processingError: message,
+            processingStatus: 'FAILED'
+          } : doc));
+        } finally {
+          if (timer) clearTimeout(timer);
         }
-      })
-    );
+      }
+    } finally {
+      uploading.current = false;
+      setIsUploading(false);
+    }
   };
 
   const handleRemoveDoc = (id: string) => {
@@ -303,6 +289,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
+              disabled={isUploading}
               className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
@@ -314,6 +301,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
                 
                 setDocuments(DEMO_DOCUMENTS);
               }}
+              disabled={isUploading}
               className="px-3.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs rounded-xl border border-teal-200 transition flex items-center gap-1.5 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-teal-600" />
@@ -354,6 +342,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
             multiple
             accept=".pdf,.docx,.xlsx,.xls,.csv"
             className="hidden"
+            disabled={isUploading}
             onChange={(e) => handleFileSelect(e.target.files)}
           />
 
@@ -421,10 +410,19 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
                           'bg-rose-50 text-rose-700 border border-rose-200'
                         }`}>
                           {doc.processingStatus === 'PROCESSING' && <Loader2 className="w-3 h-3 animate-spin shrink-0 text-blue-600" />}
-                          {doc.processingStatus === 'PROCESSING' ? 'PARSING...' : doc.processingStatus}
+                          {doc.processingStatus === 'PROCESSING' ? 'PARSING...' : doc.processingStatus === 'SCAN_DETECTED' ? 'OCR REQUIRED' : doc.processingStatus}
                         </span>
                       </span>
                     </div>
+                    {doc.processingError && (
+                      <p className="mt-2 text-xs text-rose-700" role="status">{doc.processingError}</p>
+                    )}
+                    {doc.processingStatus === 'COMPLETED' && doc.textContent && (
+                      <details className="mt-2 text-xs text-slate-700">
+                        <summary className="cursor-pointer font-medium text-teal-700">Inspect extracted text</summary>
+                        <pre className="mt-2 p-2 max-h-60 max-w-lg overflow-auto whitespace-pre-wrap break-words bg-slate-50 border border-slate-200 rounded">{doc.textContent}</pre>
+                      </details>
+                    )}
                   </div>
                 </div>
 
@@ -449,6 +447,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => handleRemoveDoc(doc.id)}
+                    disabled={isUploading}
                     className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
                     title="Remove file"
                   >
@@ -464,10 +463,10 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
       {/* Start Analysis Button */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-slate-900 p-6 rounded-2xl text-white">
         <div>
-          <h3 className="font-bold text-base">Ready for Package Reconciliation & Fit Evaluation</h3>
+          <h3 className="font-bold text-base">{isUploading ? "Extracting documents" : hasUnreadyDocuments ? "Document extraction needs attention" : "Ready for Package Reconciliation & Fit Evaluation"}</h3>
           <p className="text-xs text-slate-400 mt-1">
-            {documents.length > 0 
-              ? `${documents.length} document(s) queued for AI parsing and requirement extraction.`
+            {hasUnreadyDocuments ? 'Wait for extraction to finish, or remove and replace failed or scanned documents.' : documents.length > 0
+              ? `${documents.length} document(s) extracted and ready for AI analysis.`
               : 'No custom files uploaded yet? Clicking Start AI Analysis will automatically evaluate sample RFP package.'}
           </p>
         </div>
@@ -475,14 +474,13 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => {
-            if (documents.length === 0) {
-              
-              setDocuments(DEMO_DOCUMENTS);
-            }
-            onStartAnalysis();
+            if (isUploading || hasUnreadyDocuments) return;
+            const docs = documents.length ? documents : DEMO_DOCUMENTS;
+            if (!documents.length) setDocuments(docs);
+            onStartAnalysis(docs);
           }}
-          disabled={isAnalyzing}
-          className="px-8 py-3.5 bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-base rounded-xl transition flex items-center gap-2.5 shadow-lg shadow-teal-500/20 cursor-pointer shrink-0 w-full sm:w-auto justify-center"
+          disabled={isAnalyzing || isUploading || hasUnreadyDocuments}
+          className="px-8 py-3.5 bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-base rounded-xl transition flex items-center gap-2.5 shadow-lg shadow-teal-500/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 w-full sm:w-auto justify-center"
         >
           {isAnalyzing ? (
             <>

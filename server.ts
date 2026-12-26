@@ -3,7 +3,8 @@ import express from "express";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { mountMarketplace } from "./server/marketplace/index.mjs";
-import { parseDocumentBuffer } from "./server/documentParser";
+import { DocumentParseError, parseDocumentBuffer } from "./server/documentParser";
+import { isDocumentReady } from "./src/utils/documentProcessing";
 import { analyzeOpportunityPackage, generateFullProposalDraft, runProposalReadinessReview } from "./server/geminiService";
 
 async function startServer() {
@@ -32,8 +33,8 @@ async function startServer() {
   app.post("/api/parse-document", async (req, res) => {
     try {
       const { filename, fileBase64 } = req.body;
-      if (!filename || !fileBase64) {
-        return res.status(400).json({ error: "Missing filename or fileBase64" });
+      if (typeof filename !== "string" || !filename || typeof fileBase64 !== "string" || !fileBase64) {
+        return res.status(400).json({ success: false, error: "Missing filename or fileBase64" });
       }
 
       const buffer = Buffer.from(fileBase64, "base64");
@@ -49,10 +50,11 @@ async function startServer() {
         isScanned: parsed.isScanned
       });
     } catch (error) {
+      if (error instanceof DocumentParseError) {
+        return res.status(error.status).json({ success: false, error: error.message });
+      }
       console.error("Error parsing document:", marketplaceEnabled ? "Request failed" : error);
-      return res.status(500).json({
-        error: marketplaceEnabled ? "Failed to parse document" : error instanceof Error ? error.message : "Failed to parse document"
-      });
+      return res.status(500).json({ success: false, error: "Failed to parse document." });
     }
   });
 
@@ -66,6 +68,10 @@ async function startServer() {
     error: "Uploaded documents and company profile are required for opportunity analysis"
   });
 }
+
+      if (documents.some(doc => !isDocumentReady(doc))) {
+        return res.status(422).json({ success: false, error: "Every document must be successfully extracted before AI analysis." });
+      }
 
       const analysisResult = await analyzeOpportunityPackage(
   title || "Uploaded Opportunity Package",

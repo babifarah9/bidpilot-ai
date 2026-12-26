@@ -43,11 +43,13 @@ export function configuration(env=process.env) {
   if (queue.protocol !== "https:" || !/^sqs\.[a-z0-9-]+\.amazonaws\.com$/.test(queue.hostname) ||
       !queue.pathname.startsWith("/"+env.AWS_MARKETPLACE_SELLER_ACCOUNT_ID+"/")) throw new Error("Expected dedicated seller-owned standard SQS queue URL");
   const aiEnabled = env.MARKETPLACE_AI_ENABLED === "true";
-  if (aiEnabled && (!env.GEMINI_API_KEY || !env.GEMINI_MODEL)) throw new Error("AI enabled without server credential and explicitly selected model");
+  const aiTestMode = env.MARKETPLACE_AI_TEST_MODE === "true";
+  if (aiTestMode && aiEnabled) throw new Error("Synthetic test mode and general AI access are mutually exclusive");
+  if ((aiEnabled || aiTestMode) && (!env.GEMINI_API_KEY || !env.GEMINI_MODEL)) throw new Error("AI enabled without server credential and explicitly selected model");
   return { origin, databaseUrl: env.MARKETPLACE_DATABASE_URL, queueUrl: queue.toString(),
     region: env.AWS_REGION || "us-east-1", productId: env.AWS_MARKETPLACE_PRODUCT_ID,
     productCode: env.AWS_MARKETPLACE_PRODUCT_CODE, sellerAccountId: env.AWS_MARKETPLACE_SELLER_ACCOUNT_ID,
-    aiEnabled, accountAiLimit: limit(env.MARKETPLACE_AI_PER_ACCOUNT_DAY,3,20),
+    aiEnabled, aiTestMode, accountAiLimit: limit(env.MARKETPLACE_AI_PER_ACCOUNT_DAY,3,20),
     globalAiLimit: limit(env.MARKETPLACE_AI_GLOBAL_DAY,10,100), accountParseLimit: 20, globalParseLimit: 100 };
 }
 // Single shared polling loop. On-demand refresh tolerates Render cold-starts,
@@ -192,7 +194,7 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
   }));
   app.get("/marketplace/session",safe(async(req,res)=>{
     const buyer=await session(req);
-    return res.set("Cache-Control","no-store").json({enabled:true,signedIn:Boolean(buyer)});
+    return res.set("Cache-Control","no-store").json({enabled:true,signedIn:Boolean(buyer),aiTestMode:Boolean(config.aiTestMode && buyer?.aws_account_id === config.sellerAccountId)});
   }));
   app.use("/api",async(req,res,next)=>{
     if(req.method==="GET" && req.path==="/health") return next();
@@ -205,7 +207,8 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
       if(req.method!=="GET" && req.headers.origin!==config.origin) return res.status(403).json({success:false,error:"Origin not allowed"});
       if(req.method==="POST") {
         const parse=req.path==="/parse-document";
-        if(!parse && !config.aiEnabled) return res.status(503).json({success:false,error:"AI service not enabled for the current free plan"});
+        const syntheticTest = config.aiTestMode && req.path === "/analyze-opportunity" && current.aws_account_id === config.sellerAccountId;
+        if(!parse && !config.aiEnabled && !syntheticTest) return res.status(503).json({success:false,error:"AI service not enabled for the current free plan"});
         const allowed=await store.reserve(current.aws_account_id,parse?"parse":"ai",parse?config.accountParseLimit:config.accountAiLimit,parse?config.globalParseLimit:config.globalAiLimit);
         if(!allowed) return res.status(429).json({success:false,error:"Free usage allowance reached. Try again tomorrow (UTC)."});
       }

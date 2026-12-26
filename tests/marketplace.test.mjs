@@ -138,3 +138,41 @@ test("HTTP lifecycle: token validation, registration, pending access, active acc
   assert.equal((await post("/marketplace/logout",{})).status,303);
   assert.equal((await post("/api/analyze-opportunity",{})).status,401);
 });
+
+test("seller-only synthetic test permits only entitled seller analysis, preserves CSRF and quotas", async t => {
+  const testConfig={...config,aiEnabled:false,aiTestMode:true};
+  let sessionAccount=sellerAccountId, active=true, reserves=0;
+  const fakeStore={
+    getSession:async()=>({aws_account_id:sessionAccount,active}),
+    reserve:async()=>{reserves++; return reserves<=1;}
+  };
+  const app=express();
+  installRoutes(app,testConfig,fakeStore,async()=>{}, {refresh:async()=>{}},{secureCookies:false});
+  app.post("/api/analyze-opportunity",(req,res)=>res.json({success:true}));
+  app.post("/api/generate-proposal",(req,res)=>res.json({success:true}));
+  const server=app.listen(0,"127.0.0.1");
+  await new Promise(r=>server.once("listening",r));
+  t.after(()=>new Promise(r=>server.close(r)));
+  const base="http://127.0.0.1:"+server.address().port;
+  const cookie="bp_marketplace_session="+token();
+  const post=(path,origin=config.origin,withCookie=true)=>fetch(base+path,{method:"POST",headers:{origin,...(withCookie?{cookie}:{})}});
+  assert.equal((await post("/api/analyze-opportunity",config.origin,false)).status,401);
+  assert.equal((await post("/api/analyze-opportunity","https://attacker.test")).status,403);
+  assert.equal((await post("/api/generate-proposal")).status,503);
+  sessionAccount=accountId;
+  assert.equal((await post("/api/analyze-opportunity")).status,503);
+  sessionAccount=sellerAccountId;
+  active=false;
+  assert.equal((await post("/api/analyze-opportunity")).status,403);
+  active=true;
+  assert.equal((await post("/api/analyze-opportunity")).status,200);
+  assert.equal((await post("/api/analyze-opportunity")).status,429);
+});
+test("synthetic test configuration requires explicit model and cannot coexist with general AI",()=>{
+  const env={MARKETPLACE_ENABLED:"true",MARKETPLACE_PUBLIC_ORIGIN:"https://bidpilot.test",MARKETPLACE_DATABASE_URL:"test",AWS_MARKETPLACE_PRODUCT_CODE:productCode,AWS_MARKETPLACE_PRODUCT_ID:productId,AWS_MARKETPLACE_SELLER_ACCOUNT_ID:sellerAccountId,AWS_MARKETPLACE_QUEUE_URL:"https://sqs.us-east-1.amazonaws.com/"+sellerAccountId+"/test",MARKETPLACE_AI_TEST_MODE:"true"};
+  assert.throws(()=>configuration(env),/explicitly selected model/);
+  const configured={...env,GEMINI_API_KEY:"test",GEMINI_MODEL:"gemini-test"};
+  assert.equal(configuration(configured).aiTestMode,true);
+  assert.equal(configuration(configured).aiEnabled,false);
+  assert.throws(()=>configuration({...configured,MARKETPLACE_AI_ENABLED:"true"}),/mutually exclusive/);
+});

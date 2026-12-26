@@ -5,6 +5,7 @@ import { Document, Packer, Paragraph } from 'docx';
 import { parseDocumentBuffer, DocumentParseError, withParseTimeout } from '../server/documentParser.ts';
 import { documentParseUpdate, isDocumentReady } from '../src/utils/documentProcessing.ts';
 import type { OpportunityDocument } from '../src/types';
+import { isSyntheticTestPackage, syntheticTestInput } from '../src/utils/syntheticAiTest.ts';
 
 // A small, self-contained PDF fixture, with actual page objects and a valid xref.
 function pdf(pages: string[]): Buffer {
@@ -94,4 +95,21 @@ test('client rejects ambiguous or fallback responses and disallows unready docum
   assert.equal(isDocumentReady({...doc,processingStatus:'FAILED',textContent:'actual text'}),false);
   assert.equal(isDocumentReady({...doc,processingStatus:'COMPLETED',textContent:'[Document test.pdf]'}),false);
   assert.equal(isDocumentReady({...doc,processingStatus:'PROCESSING'}),false);
+});
+
+test('synthetic test accepts only exact two-page fixture and rebuilds fixed outbound fields', () => {
+  const fixture = syntheticTestInput();
+  const doc = fixture.documents[0];
+  assert.equal(isSyntheticTestPackage(fixture.documents), true);
+  assert.equal(isSyntheticTestPackage([{...doc,textContent:doc.textContent!.replace(/\s+/g,' ')}]), true);
+  for (const bad of [
+    [{...doc,textContent:doc.textContent+' extra private text'}],
+    [{...doc,filename:'other.pdf'}],
+    [{...doc,pageCount:1}],
+    [{...doc,processingStatus:'FAILED'}],
+    [doc,doc]
+  ]) assert.equal(isSyntheticTestPackage(bad),false);
+  assert.deepEqual(fixture.companyProfile.keyPersonnel,[]);
+  assert.deepEqual(fixture.companyProfile.pastPerformance,[]);
+  assert.deepEqual(fixture.companyProfile.contactInformation,{email:'',phone:'',website:'',address:''});
 });

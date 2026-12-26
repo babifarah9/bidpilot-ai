@@ -17,7 +17,8 @@ function page(res,title,body,status=200) {
     "Cache-Control":"no-store",
     "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
     "X-Content-Type-Options":"nosniff",
-    "Referrer-Policy":"no-referrer"
+    // Preserve the Origin header on same-origin form POSTs, without sending cross-site referrers.
+    "Referrer-Policy":"same-origin"
   }).send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | BidPilot AI</title><style>
   *{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#081b38;color:#e6f0ff;margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}main{width:min(100%,520px);padding:32px;border-radius:18px;background:#102b53;border:1px solid #315480}h1{font-size:26px;margin:12px 0}p{line-height:1.5;color:#d4e4f7}label{display:block;margin:16px 0 6px;font-weight:600}input:not([type=checkbox]){display:block;width:100%;border:1px solid #698ab3;background:#091f41;color:white;padding:12px;border-radius:8px;font:inherit}button,.button{display:inline-block;background:#4cddf3;color:#07213c;padding:12px 18px;border:0;border-radius:8px;font-weight:700;font-size:16px;text-decoration:none;cursor:pointer;margin-top:18px}a{color:#91ddff}small{color:#a5c7e9}.brand{font-weight:800;color:#69e3f4}.check{font-size:14px;line-height:1.5;font-weight:400}.status{padding:12px;background:#092147;border-radius:8px}.foot{margin-top:24px;font-size:13px}</style>
   <main><div class="brand">BidPilot AI <small>by Converture</small></div><h1>${esc(title)}</h1>${body}

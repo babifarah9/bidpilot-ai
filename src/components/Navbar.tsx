@@ -61,6 +61,14 @@ export const Navbar: React.FC<Props> = ({
   onOpenAboutTech,
   onNewOpportunity,
 }) => {
+  const [marketplaceAccount, setMarketplaceAccount] = React.useState(false);
+  React.useEffect(() => {
+    fetch('/marketplace/session', { credentials: 'same-origin', cache: 'no-store' })
+      .then(res => res.ok && res.headers.get('content-type')?.includes('application/json') ? res.json() : null)
+      .then(data => setMarketplaceAccount(Boolean(data?.enabled && data?.signedIn)))
+      .catch(() => {});
+  }, []);
+
   return (
     <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-40 shadow-md">
       {/* Top Header Bar */}
@@ -105,6 +113,12 @@ export const Navbar: React.FC<Props> = ({
                   ))}
                 </select>
               </div>
+            )}
+
+            {marketplaceAccount && (
+              <a href="/marketplace/account" className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-teal-300">
+                Account
+              </a>
             )}
 
             {/* Try Demo CTA Button */}

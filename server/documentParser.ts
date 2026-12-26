@@ -89,7 +89,7 @@ function parseSpreadsheetBuffer(buffer: Buffer, ext: string, filename: string): 
       sheetsData
     };
   } catch (error) {
-    console.error('Spreadsheet parse error:', error);
+    console.error('Spreadsheet parse error:', process.env.MARKETPLACE_ENABLED === 'true' ? 'Request failed' : error);
     return {
       text: `[Spreadsheet File ${filename}]: ${error instanceof Error ? error.message : String(error)}`,
       sheetCount: 1
@@ -133,7 +133,7 @@ async function parsePdfBuffer(buffer: Buffer): Promise<ParsedDocumentContent> {
 
     return await Promise.race([parsePromise, timeoutPromise]);
   } catch (error) {
-    console.error('PDF parse error:', error);
+    console.error('PDF parse error:', process.env.MARKETPLACE_ENABLED === 'true' ? 'Request failed' : error);
     return {
       text: `[PDF File]: ${error instanceof Error ? error.message : String(error)}`,
       pageCount: estPages,
@@ -180,7 +180,7 @@ async function parseWordBuffer(buffer: Buffer): Promise<ParsedDocumentContent> {
 
     return await Promise.race([parsePromise, timeoutPromise]);
   } catch (error) {
-    console.error('Word parse error:', error);
+    console.error('Word parse error:', process.env.MARKETPLACE_ENABLED === 'true' ? 'Request failed' : error);
     return {
       text: `[Word Document]: ${error instanceof Error ? error.message : String(error)}`,
       pageCount: 1

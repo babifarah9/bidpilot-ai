@@ -9,9 +9,12 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test:marketplace": "node --test tests/marketplace.test.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-marketplace-metering": "3.1196.0",
+    "@aws-sdk/client-sqs": "3.1196.0",
     "@google/genai": "^2.4.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
@@ -22,12 +25,14 @@
     "mammoth": "^1.12.0",
     "motion": "^12.23.24",
     "pdf-parse": "^2.4.5",
+    "pg": "8.23.1",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^6.2.3",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",

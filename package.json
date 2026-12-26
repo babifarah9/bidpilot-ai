@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:marketplace": "node --test tests/marketplace.test.mjs"
+    "test:marketplace": "node --test tests/marketplace.test.mjs",
+    "test:documents": "node --import tsx --test tests/document-parser.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-marketplace-metering": "3.1196.0",

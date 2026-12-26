@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CompanyProfile, Opportunity, OpportunityDocument } from './types';
+import { isDocumentReady } from './utils/documentProcessing';
 import { DEMO_COMPANY_PROFILE, DEMO_OPPORTUNITY, DEMO_DOCUMENTS, DEMO_PROPOSAL } from './data/demoData';
 
 import { Navbar, ActiveTab } from './components/Navbar';
@@ -61,8 +62,8 @@ export default function App() {
   setActiveTab('upload');
 };
 
-  const handleStartAnalysis = async () => {
-    if (newDocs.length === 0) return;
+  const handleStartAnalysis = async (docs: OpportunityDocument[] = newDocs) => {
+    if (docs.length === 0 || docs.some(doc => !isDocumentReady(doc))) return;
 
     setIsAnalyzing(true);
     setActiveTab('progress');
@@ -79,7 +80,7 @@ export default function App() {
           solicitationNumber: newSolicitation,
           issuingOrganization: newIssuingOrg,
           companyProfile,
-          documents: newDocs
+          documents: docs
         })
       });
 
@@ -109,7 +110,7 @@ export default function App() {
       issuingOrganization: newIssuingOrg || 'Issuing Agency',
       createdAt: new Date().toISOString().split('T')[0],
       isDemo: false,
-      documents: newDocs,
+      documents: docs,
       analysis: analysisResult
     };
 

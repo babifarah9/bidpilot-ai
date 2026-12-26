@@ -121,9 +121,34 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
   app.post("/aws-marketplace/register",limitRegistration,form,safe(async (req,res)=>{
     const raw=req.body?.["x-amzn-marketplace-token"];
     if (!req.is("application/x-www-form-urlencoded") || typeof raw!=="string" || raw.length<1 || raw.length>8192) return page(res,"Invalid registration","<p>Return to AWS Marketplace and restart registration.</p>",400);
+    // Expose only fixed diagnostic codes, never the AWS response, token,
+    // exception message, contact details, or account IDs.
+    const validationFailure = code => {
+      console.warn("Marketplace registration validation failed:", code);
+      return page(res,"Unable to validate AWS registration",`<p>Return to AWS Marketplace and retry setup, or contact support.</p><p>Support reference: ${esc(code)}</p>`,400);
+    };
+    let resolved;
+    try { resolved=await resolve(raw); }
+    catch (err) {
+      const sdkCodes = {
+        AccessDeniedException:"BP-MP-PERMISSION",
+        UnauthorizedException:"BP-MP-PERMISSION",
+        InvalidTokenException:"BP-MP-TOKEN",
+        ExpiredTokenException:"BP-MP-TOKEN",
+        DisabledApiException:"BP-MP-DISABLED",
+        ThrottlingException:"BP-MP-THROTTLED",
+        CredentialsProviderError:"BP-MP-CREDENTIALS",
+        UnrecognizedClientException:"BP-MP-CREDENTIALS",
+        InvalidSignatureException:"BP-MP-CREDENTIALS",
+      };
+      return validationFailure(Object.hasOwn(sdkCodes,err?.name) ? sdkCodes[err.name] : "BP-MP-AWS");
+    }
     let buyer;
-    try { buyer=resolvedBuyer(await resolve(raw),config.productCode); }
-    catch { return page(res,"Unable to validate AWS registration","<p>Return to AWS Marketplace and retry setup, or contact support.</p>",400); }
+    try { buyer=resolvedBuyer(resolved,config.productCode); }
+    catch (err) {
+      const codes=["BP-MP-ACCOUNT","BP-MP-LICENSE","BP-MP-PRODUCT"];
+      return validationFailure(codes.includes(err?.code) ? err.code : "BP-MP-RESPONSE");
+    }
     const t=token();
     const result=await store.beginRegistration(buyer,digest(raw),digest(t));
     if(result==="existing") return res.redirect(303,"/marketplace/login");

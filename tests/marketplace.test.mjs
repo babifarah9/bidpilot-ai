@@ -2,16 +2,16 @@ import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import { PGlite } from "@electric-sql/pglite";
-import { SCHEMA, createStore, digest, token, hashPassword, verifyPassword, resolvedBuyer, parseLicenseEvent } from "../server/marketplace/core.mjs";
+import { SCHEMA, createStore, digest, token, hashPassword, verifyPassword, normalizeLicense, resolvedBuyer, parseLicenseEvent } from "../server/marketplace/core.mjs";
 import { configuration, createQueueSync, installRoutes } from "../server/marketplace/index.mjs";
 const productCode="test-product-code", productId="prod-test", accountId="111111111111", sellerAccountId="222222222222";
-const licenseArn="arn:aws:license-manager:us-east-1:222222222222:license:l-abc";
+const licenseArn="arn:aws:license-manager::222222222222:license:l-abc";
 const config={productCode,productId,sellerAccountId,origin:"https://bidpilot.test",aiEnabled:true,accountAiLimit:2,globalAiLimit:3,accountParseLimit:2,globalParseLimit:3};
 let db, store;
 before(async()=>{db=new PGlite(); await db.exec(SCHEMA); store=createStore(db,productCode);});
 after(async()=>{await db.close();});
 function awsEvent(type,time,overrides={}) {
-  return {id:token(),"detail-type":type,source:"aws.agreement-marketplace",account:sellerAccountId,time,detail:{catalog:"AWSMarketplace",product:{id:productId,code:productCode},license:{arn:licenseArn},acceptor:{accountId}},...overrides};
+  return {id:token(),"detail-type":type,source:"aws.agreement-marketplace",account:sellerAccountId,time,detail:{catalog:"AWSMarketplace",product:{id:productId,code:productCode},license:{arn:"aws:license-manager:us-east-1:222222222222:l-abc"},acceptor:{accountId}},...overrides};
 }
 const event=(state,time)=>parseLicenseEvent(awsEvent(state==="active"?"License Updated - Manufacturer":"License Deprovisioned - Manufacturer",time),config);
 const testEpoch=Date.now()-100000;
@@ -27,6 +27,12 @@ test("ResolveCustomer validates product, account, and license; no legacy identif
   assert.throws(()=>resolvedBuyer({...data,ProductCode:"wrong"},productCode));
   assert.throws(()=>resolvedBuyer({...data,CustomerAWSAccountId:"invalid"},productCode));
   assert.throws(()=>resolvedBuyer({...data,LicenseArn:undefined},productCode));
+});
+test("documented global and regional license formats identify the same license without accepting other resources",()=>{
+  for (const v of [licenseArn, "aws:license-manager:us-east-1:222222222222:l-abc","arn:aws:license-manager:us-east-1:222222222222:license:l-abc"]) assert.equal(normalizeLicense(v),licenseArn);
+  for (const v of ["arn:aws:s3:::l-abc","arn:aws:license-manager::222222222222:grant:l-abc","arn:aws:license-manager::123:license:l-abc","arn:aws:license-manager::222222222222:license:l-abc/other"]) assert.equal(normalizeLicense(v),null);
+  assert.notEqual(normalizeLicense("arn:aws:license-manager::111111111111:license:l-abc"),licenseArn);
+  assert.equal(parseLicenseEvent(awsEvent("License Updated - Manufacturer",time(1)),config).licenseArn,licenseArn);
 });
 test("passwords are salted, verified, and not stored in plaintext",async()=>{
   const p="test-password-long";
@@ -78,9 +84,11 @@ test("database quota limits per customer and total, including concurrency",async
   assert.equal(await store.reserve("444444444444","unit-test",2,3),false);
 });
 test("HTTP lifecycle: token validation, registration, pending access, active access, quota, CSRF, revocation and signout",async t=>{
-  const newAccount="555555555555",newLicense="arn:aws:license-manager:us-east-1:222222222222:license:l-http";
+  const newAccount="555555555555",newLicense="arn:aws:license-manager::222222222222:license:l-http";
   const app=express(); let failSync=false;
   installRoutes(app,config,store,async raw=>{
+    if(raw==="permission-denied-test") throw Object.assign(new Error("secret-message-must-not-be-returned"),{name:"AccessDeniedException"});
+    if(raw==="wrong-product-test") return {CustomerAWSAccountId:newAccount,LicenseArn:newLicense,ProductCode:"wrong"};
     if(raw!=="valid-token") throw new Error("bad token");
     return {CustomerAWSAccountId:newAccount,LicenseArn:newLicense,ProductCode:productCode};
   },{refresh:async()=>{if(failSync) throw new Error("SQS unavailable");}},{secureCookies:false});
@@ -102,6 +110,11 @@ test("HTTP lifecycle: token validation, registration, pending access, active acc
   assert.equal((await post("/marketplace/login",invalidCredentials)).status,401);
   assert.equal((await post("/api/analyze-opportunity",{})).status,401);
   assert.equal((await post("/aws-marketplace/register",{"x-amzn-marketplace-token":"invalid"})).status,400);
+  const permission=await post("/aws-marketplace/register",{"x-amzn-marketplace-token":"permission-denied-test"});
+  assert.equal(permission.status,400); const errorPage=await permission.text();
+  assert.match(errorPage,/BP-MP-PERMISSION/); assert.doesNotMatch(errorPage,/secret-message-must-not-be-returned/);
+  const mismatch=await post("/aws-marketplace/register",{"x-amzn-marketplace-token":"wrong-product-test"});
+  assert.equal(mismatch.status,400); assert.match(await mismatch.text(),/BP-MP-PRODUCT/);
   const reg=await post("/aws-marketplace/register",{"x-amzn-marketplace-token":"valid-token"},"https://aws.amazon.com");
   assert.equal(reg.status,303); assert.equal(reg.headers.get("location"),"/aws-marketplace/complete");
   cookie=reg.headers.get("set-cookie").split(";")[0];

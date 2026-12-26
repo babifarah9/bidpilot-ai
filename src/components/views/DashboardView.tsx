@@ -1,5 +1,6 @@
 import React from 'react';
 import { Opportunity } from '../../types';
+import { formatDeadline } from '../../utils/qualification';
 import { 
   CheckCircle2, 
   AlertTriangle, 
@@ -38,7 +39,9 @@ export const DashboardView: React.FC<Props> = ({
 
   const totalReqs = analysis.requirements.length;
   const metReqs = analysis.requirements.filter((r) => r.status === 'MET').length;
-  const missingReqs = analysis.requirements.filter((r) => r.status === 'NOT MET' || r.status === 'PARTIALLY MET').length;
+  const missingReqs = totalReqs - metReqs;
+  const readinessScore = (opportunity.proposalDraft || opportunity.proposal) ? opportunity.readinessReview?.overallScore : undefined;
+  const readinessLabel = readinessScore != null ? 'Review completed' : (opportunity.proposalDraft || opportunity.proposal) ? 'Review not yet run' : 'Generate a draft first';
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
@@ -125,9 +128,9 @@ export const DashboardView: React.FC<Props> = ({
           <div>
             <span className="text-[11px] font-bold text-slate-400 uppercase">Governing Deadline</span>
             <div className="text-lg font-bold text-slate-900">
-              {new Date(analysis.governingSubmissionDeadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+              {formatDeadline(analysis.governingSubmissionDeadline)}
             </div>
-            <span className="text-xs font-semibold text-amber-600">{daysRemaining} Days Remaining</span>
+            <span className="text-xs font-semibold text-amber-600">{Number.isFinite(daysRemaining) ? daysRemaining + ' Days Remaining' : 'Deadline not verified'}</span>
           </div>
         </div>
 
@@ -149,7 +152,7 @@ export const DashboardView: React.FC<Props> = ({
           <div>
             <span className="text-[11px] font-bold text-slate-400 uppercase">Requirements Compliance</span>
             <div className="text-lg font-bold text-slate-900">{metReqs} / {totalReqs} Met</div>
-            <span className="text-xs font-semibold text-emerald-600">{Math.round((metReqs / totalReqs) * 100)}% Met Coverage</span>
+            <span className="text-xs font-semibold text-emerald-600">{totalReqs ? Math.round((metReqs / totalReqs) * 100) + '% Met Coverage' : 'No requirements extracted'}</span>
           </div>
         </div>
 
@@ -159,8 +162,8 @@ export const DashboardView: React.FC<Props> = ({
           </div>
           <div>
             <span className="text-[11px] font-bold text-slate-400 uppercase">Proposal Readiness</span>
-            <div className="text-lg font-bold text-slate-900">{opportunity.readinessReview?.overallScore || 90} / 100</div>
-            <span className="text-xs font-semibold text-indigo-600">Draft Ready for Review</span>
+            <div className="text-lg font-bold text-slate-900">{readinessScore != null ? readinessScore + ' / 100' : 'Not evaluated'}</div>
+            <span className="text-xs font-semibold text-indigo-600">{readinessLabel}</span>
           </div>
         </div>
       </div>
@@ -170,14 +173,14 @@ export const DashboardView: React.FC<Props> = ({
         <div className="lg:col-span-2 bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
           <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <TrendingUp className="w-5 h-5 text-teal-600" />
-            <span>Executive Bid Assessment</span>
+            <span>AI Evidence Assessment</span>
           </h3>
           <p className="text-sm text-slate-700 leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-200">
             {analysis.executiveAssessment}
           </p>
 
           <div className="pt-2">
-            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Recommended Strategy</h4>
+            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Deterministic Bid Strategy</h4>
             <p className="text-xs text-slate-600 bg-teal-50/50 border border-teal-100 p-3 rounded-lg">
               {analysis.recommendedBidStrategy}
             </p>
@@ -234,7 +237,7 @@ export const DashboardView: React.FC<Props> = ({
             <CheckSquare className="w-5 h-5 text-teal-600 group-hover:scale-110 transition" />
           </div>
           <div className="text-2xl font-bold text-slate-900">{totalReqs} Requirements</div>
-          <p className="text-xs text-slate-500 mt-1">{missingReqs} Partial / Unmet gaps</p>
+          <p className="text-xs text-slate-500 mt-1">{missingReqs} Unmet, partial or awaiting review</p>
         </button>
 
         <button
@@ -257,7 +260,7 @@ export const DashboardView: React.FC<Props> = ({
             <span className="text-xs font-bold text-slate-500 uppercase">Proposal Readiness</span>
             <ShieldCheck className="w-5 h-5 text-emerald-600 group-hover:scale-110 transition" />
           </div>
-          <div className="text-2xl font-bold text-slate-900">{opportunity.readinessReview?.overallScore || 90} Score</div>
+          <div className="text-2xl font-bold text-slate-900">{readinessScore != null ? readinessScore + ' Score' : 'Not evaluated'}</div>
           <p className="text-xs text-slate-500 mt-1">Audit compliance & unsupported claims</p>
         </button>
       </div>

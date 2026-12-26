@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { REQUIREMENT_STATUSES, REQUIREMENT_CATEGORIES, normalizeStatus, normalizeCategory, calculateQualification } from "../src/utils/qualification";
 import { GoogleGenAI, Type } from "@google/genai";
 import { CompanyProfile, OpportunityDocument, OpportunityAnalysis, ComplianceRequirement, AmendmentItem, ConflictItem, MissingDocumentItem, FitScoreBreakdown, ProposalData, ReadinessReview, DocumentType } from "../src/types";
 
@@ -174,9 +175,9 @@ TASK:
 3. Identify conflicts between documents.
 4. Detect missing referenced procurement documents.
 5. Extract top 10-15 concise key compliance requirements across Eligibility, Technical, Staffing, Past Performance, Security, Financial, and Formatting. Keep summaries short (1-2 sentences each).
-6. Evaluate component fit alignment scores (0 to 100).
-7. Determine Bid Recommendation: GO, CONDITIONAL GO, or NO-GO.
-8. Provide Executive Assessment, proposal effort estimate, preparation cost, and recommended bid strategy.
+6. Use exactly the schema's requirement status labels. MET means the supplied profile or actual artifacts explicitly support the entire requirement (not merely that a draft could be generated). PARTIALLY MET means some support but a material gap. NOT MET means a required artifact, credential or named personnel is absent or the evidence explicitly fails. UNKNOWN or HUMAN REVIEW REQUIRED means uncertain or unverified. Never call a requirement MET when evidence is missing. Use exactly the permitted category labels.
+7. Evaluate component fit alignment scores (0 to 100); the application computes the binding recommendation independently.
+8. Provide an executive assessment describing evidence and gaps, not an independent recommendation to bid or proceed. Provide estimates as estimates, and remediation actions. The application derives the strategy from the deterministic decision.
 
 Return JSON adhering strictly to the schema.
 `;
@@ -231,9 +232,9 @@ Return JSON adhering strictly to the schema.
                 properties: {
                   requirementId: { type: Type.STRING },
                   requirement: { type: Type.STRING },
-                  category: { type: Type.STRING },
+                  category: { type: Type.STRING, enum: REQUIREMENT_CATEGORIES },
                   isMandatory: { type: Type.BOOLEAN },
-                  status: { type: Type.STRING },
+                  status: { type: Type.STRING, enum: REQUIREMENT_STATUSES },
                   companyEvidence: { type: Type.STRING },
                   gapAnalysis: { type: Type.STRING },
                   recommendedAction: { type: Type.STRING },
@@ -338,101 +339,25 @@ Return JSON adhering strictly to the schema.
       }
     }
 
-    // DETERMINISTIC FIT SCORE CALCULATION according to strict formula
-    // Fit Score = 30% Eligibility + 25% Tech + 15% Past Perf + 15% Commercial + 15% Delivery Feasibility
-    const scoreStatus = (status: string): number => {
-  switch (status) {
-    case "MET":
-      return 100;
-    case "PARTIALLY MET":
-      return 50;
-    case "NOT MET":
-      return 0;
-    case "UNKNOWN":
-    case "HUMAN REVIEW REQUIRED":
-    default:
-      return 25;
-  }
-};
-
-const requirementScore = (categories: string[]): number => {
-  const matching = (rawData.requirements || []).filter(
-    (r: any) => categories.includes(r.category)
-  );
-
-  if (matching.length === 0) {
-    return 50;
-  }
-
-  const total = matching.reduce(
-    (sum: number, r: any) => sum + scoreStatus(r.status),
-    0
-  );
-
-  return Math.round(total / matching.length);
-};
-
-const elig = requirementScore([
-  "Eligibility",
-  "Security"
-]);
-
-const tech = requirementScore([
-  "Technical",
-  "Management"
-]);
-
-const past = requirementScore([
-  "Past Performance"
-]);
-
-const comm = requirementScore([
-  "Financial",
-  "Formatting & Submission"
-]);
-
-const deliv = requirementScore([
-  "Management",
-  "Staffing"
-]);
-    const overallCalculatedFit = Math.round(
-      elig * 0.30 +
-      tech * 0.25 +
-      past * 0.15 +
-      comm * 0.15 +
-      deliv * 0.15
-    );
-const mandatoryFailures = (rawData.requirements || []).filter(
-  (r: any) => r.isMandatory === true && r.status === "NOT MET"
-);
-
-const mandatoryUnresolved = (rawData.requirements || []).filter(
-  (r: any) =>
-    r.isMandatory === true &&
-    (r.status === "UNKNOWN" || r.status === "HUMAN REVIEW REQUIRED")
-);
-
-let deterministicRecommendation: "GO" | "CONDITIONAL GO" | "NO-GO";
-
-if (mandatoryFailures.length > 0) {
-  deterministicRecommendation = "NO-GO";
-} else if (mandatoryUnresolved.length > 0) {
-  deterministicRecommendation = "CONDITIONAL GO";
-} else if (overallCalculatedFit >= 80) {
-  deterministicRecommendation = "GO";
-} else if (overallCalculatedFit >= 65) {
-  deterministicRecommendation = "CONDITIONAL GO";
-} else {
-  deterministicRecommendation = "NO-GO";
-}
-    const fitScoreBreakdown: FitScoreBreakdown = {
-      eligibilityScore: elig,
-      technicalCapabilityScore: tech,
-      pastPerformanceScore: past,
-      commercialAttractivenessScore: comm,
-      deliveryFeasibilityScore: deliv,
-      overallFitScore: overallCalculatedFit
-    };
+    // Canonicalize before scoring and before returning any rows to the UI.
+    const requirements: ComplianceRequirement[] = (Array.isArray(rawData.requirements) ? rawData.requirements : []).map((r: any, idx: number) => ({
+      id: `req-${idx + 1}`,
+      requirementId: r.requirementId || `REQ-${idx + 1}`,
+      requirement: r.requirement,
+      category: normalizeCategory(r.category),
+      isMandatory: r.isMandatory === true,
+      status: normalizeStatus(r.status),
+      companyEvidence: r.companyEvidence || "To be verified.",
+      gapAnalysis: r.gapAnalysis || "Not evaluated.",
+      recommendedAction: r.recommendedAction || "Verify against source.",
+      proposalSection: r.proposalSection || "Not specified",
+      sourceDocument: r.sourceDocument || "Not specified",
+      sourcePage: r.sourcePage || "Not specified",
+      sourceSection: r.sourceSection || "Not specified",
+      amendmentStatus: r.amendmentStatus,
+      confidence: typeof r.confidence === "number" ? r.confidence : 0
+    }));
+    const qualification = calculateQualification(requirements);
 
     // Extract pricing fields from sheets if present
     const pricingFields: any[] = [];
@@ -465,19 +390,19 @@ if (mandatoryFailures.length > 0) {
       title: rawData.title || opportunityTitle,
       issuingOrganization: rawData.issuingOrganization || "Government Agency",
       solicitationNumber: rawData.solicitationNumber || solicitationNumber,
-      procurementType: rawData.procurementType || (syntheticTest ? "Not specified" : "Full and Open Competition"),
-      governingSubmissionDeadline: rawData.governingSubmissionDeadline || (syntheticTest ? "Not specified" : "2026-09-30T17:00:00Z"),
+      procurementType: rawData.procurementType || "Not specified",
+      governingSubmissionDeadline: syntheticTest ? "2027-01-29T17:00:00-05:00" : rawData.governingSubmissionDeadline || "Not specified",
       originalSubmissionDeadline: rawData.originalSubmissionDeadline,
-      questionsDeadline: rawData.questionsDeadline || (syntheticTest ? "Not specified" : "2026-08-18T12:00:00Z"),
-      intentToBidDeadline: rawData.intentToBidDeadline || (syntheticTest ? "Not specified" : "2026-08-25T17:00:00Z"),
-      contractValue: rawData.contractValue || (syntheticTest ? "Not specified" : "$10,000,000+"),
-      periodOfPerformance: rawData.periodOfPerformance || (syntheticTest ? "Not specified" : "1 Base Year + 4 Option Years"),
-      placeOfPerformance: rawData.placeOfPerformance || (syntheticTest ? "Not specified" : "CONUS"),
-      contractType: rawData.contractType || (syntheticTest ? "Not specified" : "Firm-Fixed-Price"),
+      questionsDeadline: rawData.questionsDeadline || "Not specified",
+      intentToBidDeadline: rawData.intentToBidDeadline || "Not specified",
+      contractValue: rawData.contractValue || "Not specified",
+      periodOfPerformance: rawData.periodOfPerformance || "Not specified",
+      placeOfPerformance: rawData.placeOfPerformance || "Not specified",
+      contractType: rawData.contractType || "Not specified",
       analysisCompleteness: (rawData.analysisCompleteness as any) || "COMPLETE",
       completenessExplanation: rawData.completenessExplanation || "All documents analyzed.",
-      bidRecommendation: deterministicRecommendation,
-fitScore: fitScoreBreakdown,
+      bidRecommendation: qualification.bidRecommendation,
+fitScore: qualification.fitScore,
 confidenceScore:
   typeof rawData.confidenceScore === "number"
     ? rawData.confidenceScore
@@ -485,24 +410,8 @@ confidenceScore:
 executiveAssessment:
   rawData.executiveAssessment || "Assessment completed.",
 
-requirements: (rawData.requirements || []).map((r: any, idx: number) => ({
-        id: `req-${idx + 1}`,
-        requirementId: r.requirementId || `REQ-${idx + 1}`,
-        requirement: r.requirement,
-        category: r.category || "Technical",
-        isMandatory: r.isMandatory === true,
-        status: (r.status as any) || "HUMAN REVIEW REQUIRED",
-        companyEvidence: r.companyEvidence || "To be verified.",
-        gapAnalysis: r.gapAnalysis || "None identified.",
-        recommendedAction: r.recommendedAction || "Address in proposal.",
-        proposalSection: r.proposalSection || "Technical Section",
-        sourceDocument: r.sourceDocument || documents[0]?.filename || "Solicitation",
-        sourcePage: r.sourcePage || "Page 1",
-        sourceSection: r.sourceSection || "Section C",
-        amendmentStatus: r.amendmentStatus,
-        confidence: r.confidence || 90
-      })),
-      
+requirements,
+
       amendments: (rawData.amendments || []).map((a: any, idx: number) => ({
         id: `amend-${idx + 1}`,
         amendmentNumber: a.amendmentNumber || `Amendment ${idx + 1}`,
@@ -544,7 +453,7 @@ requirements: (rawData.requirements || []).map((r: any, idx: number) => ({
       pricingFields: pricingFields,
       proposalEffortEstimate: rawData.proposalEffortEstimate || "40 Hours",
       estimatedPreparationCost: rawData.estimatedPreparationCost || "$10,000",
-      recommendedBidStrategy: rawData.recommendedBidStrategy || "Focus on key differentiators.",
+      recommendedBidStrategy: qualification.strategy,
       disqualificationRisks: rawData.disqualificationRisks || []
     };
 

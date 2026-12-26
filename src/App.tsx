@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CompanyProfile, Opportunity, OpportunityDocument } from './types';
 import { isDocumentReady } from './utils/documentProcessing';
+import { SYNTHETIC_TEST_PROFILE, SYNTHETIC_TEST_TITLE, SYNTHETIC_TEST_SOLICITATION, SYNTHETIC_TEST_ORGANIZATION } from './utils/syntheticAiTest';
 import { DEMO_COMPANY_PROFILE, DEMO_OPPORTUNITY, DEMO_DOCUMENTS, DEMO_PROPOSAL } from './data/demoData';
 
 import { Navbar, ActiveTab } from './components/Navbar';
@@ -38,6 +39,11 @@ export default function App() {
   const [newIssuingOrg, setNewIssuingOrg] = useState<string>('');
   const [newDocs, setNewDocs] = useState<OpportunityDocument[]>([]);
 
+  const [aiTestMode, setAiTestMode] = useState(false);
+  React.useEffect(() => {
+    fetch('/marketplace/session', { cache: 'no-store' }).then(res => res.ok ? res.json() : null)
+      .then(data => setAiTestMode(data?.aiTestMode === true)).catch(() => {});
+  }, []);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [isGeneratingProposal, setIsGeneratingProposal] = useState<boolean>(false);
   const [isReviewingReadiness, setIsReviewingReadiness] = useState<boolean>(false);
@@ -69,6 +75,7 @@ export default function App() {
     setActiveTab('progress');
 
     let analysisResult = null;
+    let syntheticTest = false;
     let analysisError = "Opportunity analysis failed. Please try again.";
 
     try {
@@ -87,6 +94,8 @@ export default function App() {
       const data = await res.json();
       if (data.success && data.analysis) {
         analysisResult = data.analysis;
+        syntheticTest = data.syntheticTest === true;
+        if (syntheticTest) setCompanyProfile(SYNTHETIC_TEST_PROFILE);
       } else if (typeof data.error === "string") {
         analysisError = data.error;
       }
@@ -105,9 +114,9 @@ export default function App() {
 
     const newOpp: Opportunity = {
       id: `opp-${Date.now()}`,
-      title: newTitle || 'Analyzed Procurement Package',
-      solicitationNumber: newSolicitation || 'SOL-2026-001',
-      issuingOrganization: newIssuingOrg || 'Issuing Agency',
+      title: syntheticTest ? SYNTHETIC_TEST_TITLE : newTitle || 'Analyzed Procurement Package',
+      solicitationNumber: syntheticTest ? SYNTHETIC_TEST_SOLICITATION : newSolicitation || 'SOL-2026-001',
+      issuingOrganization: syntheticTest ? SYNTHETIC_TEST_ORGANIZATION : newIssuingOrg || 'Issuing Agency',
       createdAt: new Date().toISOString().split('T')[0],
       isDemo: false,
       documents: docs,
@@ -335,6 +344,7 @@ export default function App() {
             documents={newDocs}
             setDocuments={setNewDocs}
             onStartAnalysis={handleStartAnalysis}
+            aiTestMode={aiTestMode}
             isAnalyzing={isAnalyzing}
           />
         )}

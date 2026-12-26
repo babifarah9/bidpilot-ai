@@ -5,6 +5,7 @@ import { createServer as createViteServer } from "vite";
 import { mountMarketplace } from "./server/marketplace/index.mjs";
 import { DocumentParseError, parseDocumentBuffer } from "./server/documentParser";
 import { isDocumentReady } from "./src/utils/documentProcessing";
+import { isSyntheticTestPackage, syntheticTestInput } from "./src/utils/syntheticAiTest";
 import { analyzeOpportunityPackage, generateFullProposalDraft, runProposalReadinessReview } from "./server/geminiService";
 
 async function startServer() {
@@ -61,7 +62,8 @@ async function startServer() {
   // Analyze Opportunity Package API
   app.post("/api/analyze-opportunity", async (req, res) => {
     try {
-      const { title, solicitationNumber, documents, companyProfile } = req.body;
+      let { title, solicitationNumber, documents, companyProfile } = req.body;
+      const isSyntheticTest = marketplaceEnabled && process.env.MARKETPLACE_AI_TEST_MODE === "true";
       if (!Array.isArray(documents) || documents.length === 0 || !companyProfile) {
   return res.status(400).json({
     success: false,
@@ -73,16 +75,25 @@ async function startServer() {
         return res.status(422).json({ success: false, error: "Every document must be successfully extracted before AI analysis." });
       }
 
+      if (isSyntheticTest) {
+        if (!isSyntheticTestPackage(documents)) {
+          return res.status(422).json({ success: false, error: "Seller test mode accepts only the original synthetic TEST-2027-001 PDF." });
+        }
+        // Reconstruct every outbound field from fixed, trusted test data.
+        // Never forward any client-supplied title, profile, metadata or text in test mode.
+        ({ title, solicitationNumber, documents, companyProfile } = syntheticTestInput());
+      }
       const analysisResult = await analyzeOpportunityPackage(
-  title || "Uploaded Opportunity Package",
-  solicitationNumber || "Not provided",
-  documents,
-  companyProfile
-);
+        title || "Uploaded Opportunity Package",
+        solicitationNumber || "Not provided",
+        documents,
+        companyProfile
+      );
 
       return res.json({
         success: true,
-        analysis: analysisResult
+        analysis: analysisResult,
+        syntheticTest: isSyntheticTest
       });
     } catch (error) {
       console.error("Error analyzing opportunity:", marketplaceEnabled ? "Request failed" : error);

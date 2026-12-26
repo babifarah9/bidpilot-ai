@@ -31,6 +31,7 @@ type Props = {
   setDocuments: React.Dispatch<React.SetStateAction<OpportunityDocument[]>>;
   onStartAnalysis: (docs: OpportunityDocument[]) => void;
   isAnalyzing: boolean;
+  aiTestMode?: boolean;
 };
 
 const DOCUMENT_TYPES: DocumentType[] = [
@@ -74,7 +75,8 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
   documents,
   setDocuments,
   onStartAnalysis,
-  isAnalyzing
+  isAnalyzing,
+  aiTestMode = false
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -215,6 +217,13 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
+      {aiTestMode && (
+        <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950" role="status">
+          <strong>Seller-only Gemini test.</strong> Upload only the original synthetic TEST-2027-001 PDF.
+          Analysis uses a fixed fictional company profile; your entered profile and other input will not be sent to Gemini.
+          Proposal generation and other live AI features remain disabled.
+        </div>
+      )}
       {/* Title Header */}
       <div className="mb-8">
         <div className="flex items-center gap-2 text-teal-700 text-xs font-semibold uppercase tracking-wider mb-1">

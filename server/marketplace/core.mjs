@@ -7,7 +7,11 @@ export const validAccount = value => typeof value === "string" && /^\d{12}$/.tes
 export const normalizeLicense = value => {
   if (typeof value !== "string" || value.length > 512) return null;
   const normalized = value.startsWith("aws:") ? "arn:" + value : value;
-  return /^arn:aws(?:-[a-z0-9-]+)?:license-manager:[a-z0-9-]+:\d{12}:[a-zA-Z0-9_:/-]+$/.test(normalized) ? normalized : null;
+  // License Manager documents a global ARN, while Marketplace manufacturer
+  // events document a regional, bare license ID. Use one canonical identity
+  // (partition + owning account + license ID) for both trusted AWS sources.
+  const match = /^arn:(aws(?:-[a-z0-9-]+)?):license-manager:([a-z0-9-]*):(\d{12}):(?:license:)?(l-[A-Za-z0-9-]+)$/.exec(normalized);
+  return match ? `arn:${match[1]}:license-manager::${match[3]}:license:${match[4]}` : null;
 };
 export const emailAddress = value => {
   if (typeof value !== "string") return null;
@@ -74,7 +78,9 @@ CREATE TABLE IF NOT EXISTS bp_mp_sync (
 export function resolvedBuyer(result, productCode) {
   const accountId = result?.CustomerAWSAccountId;
   const licenseArn = normalizeLicense(result?.LicenseArn);
-  if (!validAccount(accountId) || !licenseArn || result?.ProductCode !== productCode) throw new Error("Invalid Marketplace buyer or product");
+  if (!validAccount(accountId)) throw Object.assign(new Error("Invalid Marketplace buyer account"), {code:"BP-MP-ACCOUNT"});
+  if (!licenseArn) throw Object.assign(new Error("Invalid Marketplace license identity"), {code:"BP-MP-LICENSE"});
+  if (result?.ProductCode !== productCode) throw Object.assign(new Error("Invalid Marketplace product"), {code:"BP-MP-PRODUCT"});
   return { accountId, licenseArn, productCode };
 }
 // Only the two manufacturer license lifecycle notifications grant/revoke access.
@@ -98,7 +104,11 @@ export function parseLicenseEvent(event, config) {
 export function createStore(db, productCode) {
   const query = (sql, values = []) => db.query(sql, values);
   return {
-    async ensureSchema() { await db.query(SCHEMA); },
+    async ensureSchema() {
+      await db.query(SCHEMA);
+      const legacy = await query("SELECT 1 FROM bp_mp_licenses WHERE license_arn !~ '^arn:aws(-[a-z0-9-]+)?:license-manager::[0-9]{12}:license:l-[A-Za-z0-9-]+$' LIMIT 1");
+      if (legacy.rows.length) throw new Error("Legacy Marketplace license identities require reconciliation before activation");
+    },
     async beginRegistration(buyer, tokenHash, ticketHash) {
       const license = await query(`INSERT INTO bp_mp_licenses (license_arn,aws_account_id,product_code,state)
         VALUES ($1,$2,$3,'pending') ON CONFLICT(license_arn) DO NOTHING RETURNING license_arn`,

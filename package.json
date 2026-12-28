@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test:marketplace": "node --test tests/marketplace.test.mjs",
+    "test:marketplace": "node --test tests/marketplace.test.mjs tests/marketplace-security.test.mjs",
     "test:documents": "node --import tsx --test tests/document-parser.test.ts",
     "test:qualification": "node --import tsx --test tests/qualification.test.ts",
     "test:synthetic": "node --import tsx --test tests/synthetic-analysis.test.ts",

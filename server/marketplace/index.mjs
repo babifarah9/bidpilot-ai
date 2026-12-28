@@ -2,6 +2,8 @@ import express from "express";
 import pg from "pg";
 import { MarketplaceMeteringClient, ResolveCustomerCommand } from "@aws-sdk/client-marketplace-metering";
 import { SQSClient, ReceiveMessageCommand, DeleteMessageCommand } from "@aws-sdk/client-sqs";
+import { assertAuditRole } from "./audit.mjs";
+import { notificationConfiguration, createEmailSender, createNotificationWorker } from "./notification.mjs";
 import { createStore, digest, emailAddress, hashPassword, parseLicenseEvent, resolvedBuyer, token, validAccount, validPassword, verifyPassword } from "./core.mjs";
 
 const SESSION = "bp_marketplace_session", TICKET = "bp_marketplace_ticket";
@@ -53,7 +55,11 @@ export function configuration(env=process.env) {
       (aiTestBuyerAccounts.length && !aiTestMode)) throw new Error("Invalid limited-evaluation buyer allowlist");
   if (aiTestMode && aiEnabled) throw new Error("Synthetic test mode and general AI access are mutually exclusive");
   if ((aiEnabled || aiTestMode) && (!env.GEMINI_API_KEY || !env.GEMINI_MODEL)) throw new Error("AI enabled without server credential and explicitly selected model");
-  return { origin, databaseUrl: env.MARKETPLACE_DATABASE_URL, queueUrl: queue.toString(),
+  const auditEnabled=env.MARKETPLACE_AUDIT_ENABLED==="true";
+  const auditKey=auditEnabled ? env.MARKETPLACE_AUDIT_KEY : null;
+  if(auditEnabled && !/^[0-9a-f]{64}$/i.test(auditKey??"")) throw new Error("Protected audit logging requires a separate 32-byte hex audit key");
+  const email=notificationConfiguration(env);
+  return { auditEnabled,auditKey,email,origin, databaseUrl: env.MARKETPLACE_DATABASE_URL, queueUrl: queue.toString(),
     region: env.AWS_REGION || "us-east-1", productId: env.AWS_MARKETPLACE_PRODUCT_ID,
     productCode: env.AWS_MARKETPLACE_PRODUCT_CODE, sellerAccountId: env.AWS_MARKETPLACE_SELLER_ACCOUNT_ID,
     aiEnabled, aiTestMode, aiTestBuyerAccounts, freeSampleEnabled, sampleAccountLimit:20, sampleGlobalLimit:100, accountAiLimit: limit(env.MARKETPLACE_AI_PER_ACCOUNT_DAY,3,20),
@@ -125,13 +131,26 @@ const evaluationNotice = (config,buyer) => {
   const quotas=syntheticQuota(config,buyer);
   return `<p class="status">Limited evaluation: live AI uses only the built-in fictional RFP and fictional company profile. ${quotas.account} AI actions per AWS account per UTC day; ${quotas.global} shared across evaluation accounts. Actions that encounter errors may consume allowance. AI availability is not guaranteed. Readiness review is local. Do not enter real or personal data. ${externalPreview(config,buyer) ? "Custom uploads and AI refinement are disabled." : "Only the original synthetic RFP is supported for AI analysis."}</p>`;
 };
-export function installRoutes(app, config, store, resolve, sync, {secureCookies=true}={}) {
+export function installRoutes(app, config, store, resolve, sync, {secureCookies=true,notify=()=>Promise.resolve()}={}) {
   const form = express.urlencoded({extended:false,limit:"16kb",parameterLimit:10});
   const limitRegistration = requestLimiter(60_000,10,60);
   const limitLogin = requestLimiter(60_000,8,60);
   const cookieOptions = {httpOnly:true,secure:secureCookies,sameSite:"lax",path:"/"};
   const clear = (res,key)=>res.clearCookie(key,cookieOptions);
-  const sameOrigin = (req,res,next) => req.headers.origin === config.origin ? next() : res.status(403).send("Origin not allowed");
+  const audit=(event,id=null)=>store.audit ? store.audit(event,id) : Promise.resolve();
+  // Bound anonymous and repeated denied-request records; untrusted traffic must
+  // not exhaust the database on the free edition. Accepted operations are logged.
+  let denialWindow=0, anonymousDenials=0;
+  const auditDenial=async(event,id=null)=>{
+    if(!config.auditEnabled) return;
+    if(id) {if(await store.reserve(id,"denial-audit",5,100)) await audit(event,id);return;}
+    if(Date.now()-denialWindow>=60_000){denialWindow=Date.now();anonymousDenials=0;}
+    if(anonymousDenials++<10) await audit(event);
+  };
+  const sameOrigin = (req,res,next) => {
+    if(req.headers.origin===config.origin) return next();
+    auditDenial("ORIGIN_REJECTED").then(()=>res.status(403).send("Origin not allowed")).catch(()=>res.status(503).send("Security logging unavailable"));
+  };
   const safe = handler => (req,res,next) => Promise.resolve(handler(req,res,next)).catch(()=> {
     // Don't log or return tokens, raw provider errors, credentials or customer data.
     if (!res.headersSent) page(res,"Temporarily unavailable","<p>Please try again later. No access has been granted.</p>",503);
@@ -149,10 +168,11 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
   app.get("/aws-marketplace/register",(req,res)=>page(res,"Connect your AWS subscription","<p>Subscribe on AWS Marketplace, then select the setup button there. Existing buyers may <a href='/marketplace/login'>sign in</a>.</p>"));
   app.post("/aws-marketplace/register",limitRegistration,form,safe(async (req,res)=>{
     const raw=req.body?.["x-amzn-marketplace-token"];
-    if (!req.is("application/x-www-form-urlencoded") || typeof raw!=="string" || raw.length<1 || raw.length>8192) return page(res,"Invalid registration","<p>Return to AWS Marketplace and restart registration.</p>",400);
+    if (!req.is("application/x-www-form-urlencoded") || typeof raw!=="string" || raw.length<1 || raw.length>8192) {await audit("REGISTRATION_REJECTED");return page(res,"Invalid registration","<p>Return to AWS Marketplace and restart registration.</p>",400);}
     // Expose only fixed diagnostic codes, never the AWS response, token,
     // exception message, contact details, or account IDs.
-    const validationFailure = code => {
+    const validationFailure = async code => {
+      await audit("REGISTRATION_REJECTED");
       console.warn("Marketplace registration validation failed:", code);
       return page(res,"Unable to validate AWS registration",`<p>Return to AWS Marketplace and retry setup, or contact support.</p><p>Support reference: ${esc(code)}</p>`,400);
     };
@@ -178,6 +198,7 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
       const codes=["BP-MP-ACCOUNT","BP-MP-LICENSE","BP-MP-PRODUCT"];
       return validationFailure(codes.includes(err?.code) ? err.code : "BP-MP-RESPONSE");
     }
+    await audit("REGISTRATION_STARTED",buyer.accountId);
     const t=token();
     const result=await store.beginRegistration(buyer,digest(raw),digest(t));
     if(result==="existing") return res.redirect(303,"/marketplace/login");
@@ -190,19 +211,24 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
     : res.redirect(303,"/aws-marketplace/register"));
   app.post("/aws-marketplace/complete",limitRegistration,sameOrigin,form,safe(async(req,res)=>{
     const t=cookieToken(req,TICKET), email=emailAddress(req.body?.email), password=req.body?.password;
-    if(!t || !email || !validPassword(password) || req.body?.notice!=="yes") return page(res,"Complete your registration","<p>Valid email, 12–128 character password and data notice acceptance are required.</p>"+signUpForm,400);
+    if(!t || !email || !validPassword(password) || req.body?.notice!=="yes") {await audit("REGISTRATION_REJECTED");return page(res,"Complete your registration","<p>Valid email, 12–128 character password and data notice acceptance are required.</p>"+signUpForm,400);}
     const buyer=await store.completeRegistration(digest(t),email,await hashPassword(password));
     clear(res,TICKET);
-    if(!buyer) return page(res,"Registration not completed","<p>Your registration expired or an account already exists. Sign in or restart setup from AWS Marketplace.</p>",409);
+    if(!buyer) {await audit("REGISTRATION_REJECTED");return page(res,"Registration not completed","<p>Your registration expired or an account already exists. Sign in or restart setup from AWS Marketplace.</p>",409);}
+    await audit("ACCOUNT_CREATED",buyer.aws_account_id);
     await establish(res,buyer.aws_account_id);
-    return res.redirect(303,"/marketplace/account");
+    // The confirmation is queued in the same transaction as account creation.
+    // A failed provider call must not lose the account or expose an API error.
+    void notify().catch(()=>console.warn("Marketplace notification deferred"));
+    return res.redirect(303,"/marketplace/account?created=1");
   }));
-  app.get("/marketplace/privacy",(req,res)=>page(res,"Privacy and data notice",'<p>This free edition is for fictional professional evaluation, not production procurement. Do not enter confidential, personal, export-controlled or other restricted information into the workspace.</p><p>Account registration stores your email, password hash, AWS account and license identifiers, event status, session and registration token hashes, and usage counters. Payment information is handled by AWS, not this app. The free workspace is temporary; keep any exported fictional work locally.</p><p>Service providers include AWS Marketplace and SQS, Render hosting, and Neon PostgreSQL. Approved live synthetic tests send only the fixed fictional RFP and profile to Google Gemini; the local sample uses no external AI. Gemini free-tier processing may be used for service improvement and human review.</p><p>To request account access, correction, deletion, or report a security issue, email <a href="mailto:bfarah@converture.com">bfarah@converture.com</a>. Do not send passwords, tokens, or confidential procurement material. Applicable retention and deletion terms are in the Marketplace EULA.</p>'));
+  app.get("/marketplace/privacy",(req,res)=>page(res,"Privacy and data notice",'<p>This free edition is for fictional professional evaluation, not production procurement. Do not enter confidential, personal, export-controlled or other restricted information into the workspace.</p><p>Account registration stores your email, password hash, AWS account and license identifiers, event status, session and registration token hashes, and usage counters. Payment information is handled by AWS, not this app. The free workspace is temporary; keep any exported fictional work locally.</p><p>Service providers include AWS Marketplace and SQS, Render hosting, and Neon PostgreSQL. When account email is enabled, Resend receives the recipient email address and a fixed transactional confirmation, not procurement data. Approved live synthetic tests send only the fixed fictional RFP and profile to Google Gemini; the local sample uses no external AI. Gemini free-tier processing may be used for service improvement and human review.</p><p>To request account access, correction, deletion, or report a security issue, email <a href="mailto:bfarah@converture.com">bfarah@converture.com</a>. Do not send passwords, tokens, or confidential procurement material. Account records are used to provide access, send account confirmations when enabled, and operate and secure the service; they are not used for advertising. Sessions expire after eight hours, registration tickets after 15 minutes (removed during housekeeping), and anti-abuse counters are removed after seven days. Necessary account data is kept while subscribed; verified deletion or data no longer needed is addressed within 30 days under the EULA, subject to its security and legal exceptions. Security logs are kept at least one year and contain pseudonymous identifiers rather than email, credentials or work content when protected logging is enabled. Residual backup copies must rotate out within 90 days under the EULA, subject to mandatory retention. Account deletion does not cancel an AWS subscription. Exported files remain your responsibility.</p>'));
   app.get("/marketplace/login",(req,res)=>page(res,"Sign in",signInForm()));
   app.post("/marketplace/login",limitLogin,sameOrigin,form,safe(async(req,res)=>{
     const email=emailAddress(req.body?.email);
     const buyer=email ? await store.findBuyer(email) : null;
-    if(!await verifyPassword(req.body?.password,buyer?.password_hash) || !buyer) return page(res,"Sign in",signInForm("Email or password is incorrect."),401);
+    if(!await verifyPassword(req.body?.password,buyer?.password_hash) || !buyer) {await audit("LOGIN_REJECTED");return page(res,"Sign in",signInForm("Email or password is incorrect."),401);}
+    await audit("LOGIN_ACCEPTED",buyer.aws_account_id);
     // Rotate the browser's existing session rather than leaving an old session active.
     const old=cookieToken(req,SESSION); if(old) await store.endSession(digest(old));
     await establish(res,buyer.aws_account_id);
@@ -214,11 +240,31 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
     let current=null, synced=false;
     try { await sync.refresh(); current=await session(req); synced=true; } catch { /* fail closed */ }
     const status=synced && current?.active ? "Active" : synced ? "Awaiting AWS license confirmation or license no longer active" : "License status temporarily unavailable";
-    return page(res,"Your Marketplace account",`<p>Signed in as ${esc(buyer.email)}</p><p class="status">Subscription: ${esc(status)}</p>${synced && current?.active ? '<a class="button" href="/">Open BidPilot AI</a>' : '<p><a href="/marketplace/account">Refresh subscription status</a></p>'}${notice}${evaluationNotice(config,synced ? current : null)}<form method="post" action="/marketplace/logout"><button>Sign out</button></form>`);
+    const notification=config.email && store.notificationStatus ? await store.notificationStatus(buyer.aws_account_id) : null;
+    const emailStatus=notification==="accepted" ? "<p>Account confirmation email accepted by the email provider; check your inbox and spam folder.</p>" : notification==="pending" ? "<p>Account confirmation email is queued. You can use the instructions on this page now.</p>" : notification==="failed" ? "<p>Account confirmation email could not be sent. Contact support for assistance.</p>" : "";
+    const created=req.query.created==="1" ? "<p class='status'>Account created. Check your subscription status below; when it is active, select Open BidPilot AI. If activation remains pending, refresh or contact support.</p>" : "";
+    return page(res,"Your Marketplace account",`${created}${emailStatus}<p>Signed in as ${esc(buyer.email)}</p><p class="status">Subscription: ${esc(status)}</p>${synced && current?.active ? '<a class="button" href="/">Open BidPilot AI</a>' : '<p><a href="/marketplace/account">Refresh subscription status</a></p>'}${notice}${evaluationNotice(config,synced ? current : null)}<form method="post" action="/marketplace/logout"><button>Sign out</button></form><p><a href="/marketplace/delete-account">Delete account data</a></p>`);
   }));
   app.post("/marketplace/logout",sameOrigin,safe(async(req,res)=>{
-    const t=cookieToken(req,SESSION); if(t) await store.endSession(digest(t));
+    const t=cookieToken(req,SESSION); if(t) {const buyer=await session(req);if(buyer) await audit("LOGOUT",buyer.aws_account_id);await store.endSession(digest(t));}
     clear(res,SESSION); return res.set("Clear-Site-Data",'"cache", "storage"').redirect(303,"/marketplace/login");
+  }));
+  const deletionForm='<p>This permanently removes your local BidPilot account, sessions and pending registration and notification records. It does not cancel an AWS Marketplace subscription; minimal license references, security logs and short-lived anti-abuse counters may remain as permitted by the EULA. Export any fictional drafts first. Cancel the subscription in AWS if you no longer need it.</p><form method="post" action="/marketplace/delete-account"><label>Current password</label><input name="password" type="password" required minlength="12" maxlength="128" autocomplete="current-password"><label class="check"><input type="checkbox" name="confirm" value="yes" required> I understand this deletes my BidPilot account data.</label><button>Delete my BidPilot account</button></form><p><a href="/marketplace/account">Return to account</a></p>';
+  app.get("/marketplace/delete-account",safe(async(req,res)=>{
+    if(!await session(req)) return res.redirect(303,"/marketplace/login");
+    return page(res,"Delete account data",deletionForm);
+  }));
+  app.post("/marketplace/delete-account",limitLogin,sameOrigin,form,safe(async(req,res)=>{
+    const buyer=await session(req);
+    if(!buyer) return res.redirect(303,"/marketplace/login");
+    const stored=await store.findBuyer(buyer.email);
+    if(req.body?.confirm!=="yes" || stored?.aws_account_id!==buyer.aws_account_id || !await verifyPassword(req.body?.password,stored?.password_hash)) {
+      await audit("LOGIN_REJECTED");return page(res,"Delete account data","<p>Confirmation and the current password are required.</p>"+deletionForm,400);
+    }
+    if(!await store.deleteVerifiedBuyer(buyer.aws_account_id,stored.password_hash)) return page(res,"Account not deleted","<p>Please sign in again or contact support.</p>",409);
+    clear(res,SESSION);clear(res,TICKET);
+    res.set("Clear-Site-Data",'"cache", "storage"');
+    return page(res,"BidPilot account deleted","<p>Your local account and sessions were deleted. AWS Marketplace subscription status is unchanged. Contact support for provider data requests or security questions.</p><p><a href='/aws-marketplace/register'>Register again from AWS Marketplace if needed</a>.</p>");
   }));
   app.get("/marketplace/session",safe(async(req,res)=>{
     const buyer=await session(req);
@@ -235,8 +281,8 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
       if(!buyer) return res.status(401).json({success:false,error:"Marketplace sign-in required"});
       await sync.refresh();
       const current=await session(req);
-      if(!current?.active) return res.status(403).json({success:false,error:"Active AWS Marketplace license required"});
-      if(req.method!=="GET" && req.headers.origin!==config.origin) return res.status(403).json({success:false,error:"Origin not allowed"});
+      if(!current?.active) {await auditDenial("ENTITLEMENT_REJECTED",buyer.aws_account_id);return res.status(403).json({success:false,error:"Active AWS Marketplace license required"});}
+      if(req.method!=="GET" && req.headers.origin!==config.origin) {await auditDenial("ORIGIN_REJECTED",current.aws_account_id);return res.status(403).json({success:false,error:"Origin not allowed"});}
       if(req.method==="POST") {
         const parse=req.path==="/parse-document";
         if(parse && externalPreview(config,current)) return res.status(403).json({success:false,error:"Custom uploads are disabled during limited buyer evaluation. Use the built-in fictional package."});
@@ -248,7 +294,11 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
         const quotas=approvedTest ? syntheticQuota(config,current) : {account:config.accountAiLimit,global:config.globalAiLimit};
         const allowed=await store.reserve(current.aws_account_id,freeSample?"sample":localReview?"review":parse?"parse":"ai",freeSample?config.sampleAccountLimit:localReview?10:parse?config.accountParseLimit:quotas.account,freeSample?config.sampleGlobalLimit:localReview?10:parse?config.globalParseLimit:quotas.global);
         res.locals.freeSample=freeSample;
-        if(!allowed) return res.status(429).json({success:false,error:"Free usage allowance reached. Try again tomorrow (UTC)."});
+        if(!allowed) { /* Cap logging of repeated quota denials to avoid free-tier storage abuse. */
+          if(config.auditEnabled && await store.reserve(current.aws_account_id,"quota-audit",1,100)) await audit("QUOTA_REJECTED",current.aws_account_id);
+          return res.status(429).json({success:false,error:"Free usage allowance reached. Try again tomorrow (UTC)."});
+        }
+        await audit("API_ACCESS_GRANTED",current.aws_account_id);
       }
       res.set("Cache-Control","no-store"); next();
     } catch { return res.status(503).json({success:false,error:"Marketplace subscription status unavailable. Try again later."}); }
@@ -267,8 +317,9 @@ export async function mountMarketplace(app) {
   if(!config) return false;
   app.set("trust proxy",1);
   const pool=new pg.Pool({connectionString:config.databaseUrl,max:3,idleTimeoutMillis:15_000,connectionTimeoutMillis:8_000});
-  const store=createStore(pool,config.productCode);
-  await store.ensureSchema();
+  const store=createStore(pool,config.productCode,{auditKey:config.auditKey,emailEnabled:Boolean(config.email)});
+  if(config.auditEnabled) await assertAuditRole(pool);
+  await store.ensureSchema({migrate:!config.auditEnabled});
   await store.cleanup();
   const metering=new MarketplaceMeteringClient({region:config.region,maxAttempts:2});
   const sqs=new SQSClient({region:config.region,maxAttempts:2});
@@ -279,7 +330,13 @@ export async function mountMarketplace(app) {
     },
     async remove(receipt) { await sqs.send(new DeleteMessageCommand({QueueUrl:config.queueUrl,ReceiptHandle:receipt})); }
   });
-  installRoutes(app,config,store,raw=>metering.send(new ResolveCustomerCommand({RegistrationToken:raw})),sync);
+  const notifier=createNotificationWorker(store,createEmailSender(config.email,config.origin));
+  const flush=()=>notifier.flush();
+  installRoutes(app,config,store,raw=>metering.send(new ResolveCustomerCommand({RegistrationToken:raw})),sync,{notify:flush});
+  if(config.email) {
+    void flush().catch(()=>console.warn("Marketplace notification deferred"));
+    const emailTimer=setInterval(()=>flush().catch(()=>console.warn("Marketplace notification deferred")),60_000);emailTimer.unref();
+  }
   // Keep up with license events while Render is awake. No external keep-alive.
   const timer=setInterval(()=>sync.refresh().catch(()=>console.warn("Marketplace license sync deferred")),60_000);
   timer.unref();

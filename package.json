@@ -13,7 +13,8 @@
     "test:marketplace": "node --test tests/marketplace.test.mjs",
     "test:documents": "node --import tsx --test tests/document-parser.test.ts",
     "test:qualification": "node --import tsx --test tests/qualification.test.ts",
-    "test:synthetic": "node --import tsx --test tests/synthetic-analysis.test.ts"
+    "test:synthetic": "node --import tsx --test tests/synthetic-analysis.test.ts",
+    "test:synthetic-proposal": "node --import tsx --test tests/synthetic-proposal.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-marketplace-metering": "3.1196.0",

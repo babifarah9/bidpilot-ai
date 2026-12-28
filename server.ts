@@ -7,6 +7,7 @@ import { DocumentParseError, parseDocumentBuffer } from "./server/documentParser
 import { isDocumentReady } from "./src/utils/documentProcessing";
 import { isSyntheticTestPackage, syntheticTestInput } from "./src/utils/syntheticAiTest";
 import { AnalysisFailure } from "./server/syntheticAnalysis";
+import { isSyntheticProposalRequest } from "./server/syntheticProposal";
 import { analyzeOpportunityPackage, generateFullProposalDraft, runProposalReadinessReview } from "./server/geminiService";
 
 async function startServer() {
@@ -115,6 +116,9 @@ async function startServer() {
         return res.status(400).json({ error: "Missing analysis or companyProfile" });
       }
 
+      if (marketplaceEnabled && process.env.MARKETPLACE_AI_TEST_MODE === "true" && !isSyntheticProposalRequest(req.body)) {
+        return res.status(422).json({ success: false, error: "Seller test mode accepts only the analyzed TEST-2027-001 synthetic RFP and no additional instructions." });
+      }
       const proposalDraft = await generateFullProposalDraft(
         analysis,
         companyProfile,
@@ -129,7 +133,7 @@ async function startServer() {
     } catch (error) {
       console.error("Error generating proposal draft:", marketplaceEnabled ? "Request failed" : error);
       return res.status(500).json({
-        error: marketplaceEnabled ? "Failed to generate proposal draft" : error instanceof Error ? error.message : "Failed to generate proposal draft"
+        error: error instanceof AnalysisFailure ? error.userMessage + " (" + error.code + ")" : marketplaceEnabled ? "Failed to generate proposal draft (BP-PROPOSAL-SERVER)" : error instanceof Error ? error.message : "Failed to generate proposal draft"
       });
     }
   });

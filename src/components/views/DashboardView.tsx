@@ -50,7 +50,7 @@ export const DashboardView: React.FC<Props> = ({
         <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-900 font-semibold text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="px-2 py-0.5 bg-amber-500 text-slate-950 font-black text-[10px] rounded uppercase">DEMO DATA</span>
-            <span>Pre-loaded fictional VA enterprise cloud opportunity package.</span>
+            <span>Historical fictional VA scenario. Scores and recommendations are illustrative, not a current procurement opportunity.</span>
           </div>
           <span className="text-amber-800 text-[11px] underline cursor-pointer" onClick={() => onNavigateToTab('documents')}>
             View 5 Uploaded Demo Files →
@@ -72,7 +72,7 @@ export const DashboardView: React.FC<Props> = ({
                 {analysis.bidRecommendation === 'GO' && <CheckCircle2 className="w-4 h-4" />}
                 {analysis.bidRecommendation === 'CONDITIONAL GO' && <AlertTriangle className="w-4 h-4" />}
                 {analysis.bidRecommendation === 'NO-GO' && <XCircle className="w-4 h-4" />}
-                <span>{analysis.bidRecommendation} RECOMMENDATION</span>
+                <span>{analysis.bidRecommendation} {opportunity.isDemo ? '— HISTORICAL DEMO' : 'RECOMMENDATION'}</span>
               </div>
 
               <span className="text-xs bg-slate-800 text-slate-300 px-3 py-1 rounded-full border border-slate-700">
@@ -105,7 +105,7 @@ export const DashboardView: React.FC<Props> = ({
           <div className="shrink-0 bg-slate-800/90 p-5 rounded-2xl border border-slate-700/80 text-center w-full lg:w-72">
             <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Overall Fit Score</div>
             <div className="text-4xl font-black text-teal-400 my-1">{fit.overallFitScore}<span className="text-lg font-normal text-slate-400">/100</span></div>
-            <p className="text-[11px] text-slate-400 mb-4">Calculated deterministically from 5 weighted factors</p>
+            <p className="text-[11px] text-slate-400 mb-4">{opportunity.isDemo ? 'Preloaded illustrative score' : 'Calculated deterministically from 5 weighted factors'}</p>
 
             <button
               onClick={onGenerateProposalClick}
@@ -130,7 +130,7 @@ export const DashboardView: React.FC<Props> = ({
             <div className="text-lg font-bold text-slate-900">
               {formatDeadline(analysis.governingSubmissionDeadline)}
             </div>
-            <span className="text-xs font-semibold text-amber-600">{Number.isFinite(daysRemaining) ? daysRemaining + ' Days Remaining' : 'Deadline not verified'}</span>
+            <span className="text-xs font-semibold text-amber-600">{Number.isFinite(daysRemaining) ? deadlineDate.getTime() < now.getTime() ? (opportunity.isDemo ? 'Historical demo deadline' : 'Deadline passed') : daysRemaining + ' Days Remaining' : 'Deadline not verified'}</span>
           </div>
         </div>
 

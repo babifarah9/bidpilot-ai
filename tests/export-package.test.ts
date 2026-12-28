@@ -76,3 +76,36 @@ test('executive brief exports real assessment and refuses missing input',async()
   assert.throws(()=>proposalBlocks({...f,proposalDraft:undefined}),/Generate a proposal/);
   assert.throws(()=>matrixRows({...f,analysis:undefined}),/Analyze an opportunity/);
 });
+
+test('demo export clearly identifies historical recommendation and parses Markdown tables',async()=>{
+  const {DEMO_OPPORTUNITY}=await import('../src/data/demoData');
+  const blocks=proposalBlocks(DEMO_OPPORTUNITY);
+  const table=blocks.find(b=>b.kind==='table');
+  assert.ok(table&&table.rows.length===5);
+  assert.equal(table.rows[0][0],'Name');
+  assert.ok(blocks.some(b=>b.kind==='subheading'&&b.text.includes('Key Personnel')));
+  assert.ok(blocks.some(b=>b.kind==='list'));
+  assert.ok(blocks.some(b=>b.text.includes('Historical demo recommendation: GO')));
+  const docx=await makeDocx(blocks),pdf=await makePdf(blocks);
+  const d=await parseDocumentBuffer(Buffer.from(docx),'demo.docx');
+  const p=await parseDocumentBuffer(Buffer.from(pdf),'demo.pdf');
+  for(const result of [d,p]){
+    assert.match(result.text,/Marcus Vance/);
+    assert.match(result.text,/USER INPUT REQUIRED/);
+    assert.match(result.text,/Historical demo recommendation: GO/);
+    assert.doesNotMatch(result.text,/\| :--- \|/);
+    assert.doesNotMatch(result.text,/\*\*Zero-Downtime/);
+    assert.doesNotMatch(result.text,/### 3\.2/);
+  }
+});
+test('restricted Markdown parser retains non-table lines and escaped content',async()=>{
+  const {parseProposalContent,inlineSpans}=await import('../src/utils/exportLayout');
+  const result=parseProposalContent('## Header\n- **Strong** and *emphasis*\n| A | B |\n| --- | --- |\n| x \\| y | [USER INPUT REQUIRED] |\n| malformed |\n<script>alert(1)</script>');
+  assert.equal(result[0].kind,'subheading');
+  assert.equal(result[1].kind,'list');
+  assert.ok(result[2].kind==='table'&&result[2].rows[1][0]==='x | y');
+  assert.equal(result[3].text,'| malformed |');
+  assert.equal(result[4].text,'<script>alert(1)</script>');
+  assert.equal(inlineSpans('**Strong**')[0].bold,true);
+  assert.equal(inlineSpans('*emphasis*')[0].italic,true);
+});

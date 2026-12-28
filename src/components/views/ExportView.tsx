@@ -3,6 +3,8 @@ import { Opportunity } from '../../types';
 import { Download, FileText, CheckSquare, Printer, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
 import { proposalBlocks, briefBlocks, makeDocx, makePdf, makeCsv, makeXlsx, hasProposal, exportStem } from '../../utils/exportPackage';
 
+import { inlineSpans } from '../../utils/exportLayout';
+
 type Props = { opportunity: Opportunity };
 type Format='pdf'|'docx'|'xlsx'|'csv'|'brief';
 
@@ -61,12 +63,28 @@ export const ExportView: React.FC<Props> = ({ opportunity }) => {
       w.opener=null;
       const doc=w.document;doc.title=stem+'_Draft';
       const style=doc.createElement('style');
-      style.textContent='body{font:14px/1.55 system-ui,sans-serif;color:#15243d;max-width:800px;margin:32px auto;padding:24px}h1{font-size:28px}h2{font-size:19px;break-after:avoid;margin-top:24px}p{white-space:pre-wrap;overflow-wrap:anywhere}strong{display:block;color:#9c2c24;margin:16px 0}button{padding:10px 16px;cursor:pointer}@media print{button{display:none}body{margin:0;padding:0}h2{break-after:avoid}}@page{margin:18mm}';
+      style.textContent='body{font:14px/1.55 system-ui,sans-serif;color:#15243d;max-width:800px;margin:32px auto;padding:24px}h1{font-size:28px}h2{font-size:19px;break-after:avoid;margin-top:24px}h3{font-size:16px;break-after:avoid}p{white-space:pre-wrap;overflow-wrap:anywhere}.warning{display:block;color:#9c2c24;font-weight:bold;margin:16px 0}.citation{font-size:12px;color:#526477}table{width:100%;border-collapse:collapse;table-layout:fixed;margin:12px 0}td,th{border:1px solid #cfd9e3;padding:6px;text-align:left;overflow-wrap:anywhere;vertical-align:top;font-size:12px}th{background:#182d49;color:white}thead{display:table-header-group}tr{break-inside:avoid}.list{margin:4px 0; padding-left:20px;text-indent:-16px}button{padding:10px 16px;cursor:pointer}@media print{button{display:none}body{margin:0;padding:0}h2,h3{break-after:avoid}}@page{margin:18mm}';
       doc.head.appendChild(style);
       const button=doc.createElement('button');button.textContent='Print / Save PDF';button.addEventListener('click',()=>w.print());doc.body.appendChild(button);
+      const appendInline=(node:HTMLElement,value:string)=>{
+        for(const span of inlineSpans(value)){
+          const child=doc.createElement(span.bold?'b':span.italic?'i':'span');
+          child.textContent=span.text;node.appendChild(child);
+        }
+      };
       for(const block of proposalBlocks(opportunity)){
-        const node=doc.createElement(block.kind==='title'?'h1':block.kind==='heading'?'h2':block.kind==='warning'?'strong':'p');
-        node.textContent=block.text;doc.body.appendChild(node);
+        if(block.kind==='table'){
+          const table=doc.createElement('table'),head=doc.createElement('thead'),body=doc.createElement('tbody');
+          for(const [i,row] of block.rows.entries()){
+            const tr=doc.createElement('tr');
+            for(const value of row){const cell=doc.createElement(i===0?'th':'td');appendInline(cell,value);tr.appendChild(cell);}
+            (i===0?head:body).appendChild(tr);
+          }table.append(head,body);doc.body.appendChild(table);continue;
+        }
+        const node=doc.createElement(block.kind==='title'?'h1':block.kind==='heading'?'h2':block.kind==='subheading'?'h3':'p');
+        if(block.kind==='warning'||block.kind==='citation'||block.kind==='list')node.className=block.kind;
+        if(block.kind==='list'){node.style.marginLeft=block.depth*18+'px';node.append(doc.createTextNode(block.marker+' '));}
+        appendInline(node,block.text);doc.body.appendChild(node);
       }
       w.focus();
       setStatus('Opened printable draft. Select Print / Save PDF in the new tab.');
@@ -112,7 +130,7 @@ export const ExportView: React.FC<Props> = ({ opportunity }) => {
         <h3 className="text-base font-bold text-slate-900 mb-3">Draft Package Manifest</h3>
         <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-2 text-slate-700">
           <div><strong>Opportunity:</strong> {opportunity.title} ({opportunity.solicitationNumber})</div>
-          <div><strong>Bid recommendation:</strong> {opportunity.analysis?.bidRecommendation??'Not evaluated'}</div>
+          <div><strong>{opportunity.isDemo?'Historical demo recommendation:':'Bid recommendation:'}</strong> {opportunity.analysis?.bidRecommendation??'Not evaluated'}</div>
           <div><strong>Source documents:</strong> {opportunity.documents.length}</div>
           <div><strong>Draft sections:</strong> {(opportunity.proposalDraft??opportunity.proposal)?.sections.length??0}</div>
           <div><strong>Compliance requirements:</strong> {opportunity.analysis?.requirements.length??0}</div>

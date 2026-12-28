@@ -413,6 +413,7 @@ export default function App() {
 
             {activeTab === 'bid' && (
               <BidDecisionView
+                isDemo={activeOpportunity?.isDemo}
                 analysis={activeOpportunity?.analysis}
                 onProceedToProposal={() => {
                   if (!activeOpportunity?.proposalDraft) {

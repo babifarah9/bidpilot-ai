@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { CompanyProfile, Opportunity, OpportunityDocument } from './types';
 import { isDocumentReady } from './utils/documentProcessing';
-import { SYNTHETIC_TEST_PROFILE, SYNTHETIC_TEST_TITLE, SYNTHETIC_TEST_SOLICITATION, SYNTHETIC_TEST_ORGANIZATION } from './utils/syntheticAiTest';
+import { SYNTHETIC_TEST_PROFILE, SYNTHETIC_TEST_TITLE, SYNTHETIC_TEST_SOLICITATION, SYNTHETIC_TEST_ORGANIZATION, syntheticTestInput } from './utils/syntheticAiTest';
 import { DEMO_COMPANY_PROFILE, DEMO_OPPORTUNITY, DEMO_DOCUMENTS, DEMO_PROPOSAL } from './data/demoData';
 
 import { Navbar, ActiveTab } from './components/Navbar';
@@ -39,10 +39,12 @@ export default function App() {
   const [newIssuingOrg, setNewIssuingOrg] = useState<string>('');
   const [newDocs, setNewDocs] = useState<OpportunityDocument[]>([]);
 
-  const [aiTestMode, setAiTestMode] = useState(false);
+  const [evaluation, setEvaluation] = useState({enabled:false, permitted:false, sampleOnly:false, accountLimit:0, globalLimit:0});
+  const aiTestMode = evaluation.permitted;
   React.useEffect(() => {
-    fetch('/marketplace/session', { cache: 'no-store' }).then(res => res.ok ? res.json() : null)
-      .then(data => setAiTestMode(data?.aiTestMode === true)).catch(() => {});
+    fetch('/marketplace/session', { cache: 'no-store' }).then(res => res.ok && res.headers.get('content-type')?.includes('application/json') ? res.json() : null)
+      .then(data => setEvaluation({enabled:data?.evaluationMode===true, permitted:data?.aiTestMode===true,
+        sampleOnly:data?.sampleOnly===true, accountLimit:Number(data?.aiAccountLimit)||0, globalLimit:Number(data?.aiGlobalLimit)||0})).catch(() => {});
   }, []);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [isGeneratingProposal, setIsGeneratingProposal] = useState<boolean>(false);
@@ -69,6 +71,8 @@ export default function App() {
 };
 
   const handleStartAnalysis = async (docs: OpportunityDocument[] = newDocs) => {
+    if (evaluation.enabled && !aiTestMode) return;
+    if (evaluation.sampleOnly) docs=syntheticTestInput().documents;
     if (docs.length === 0 || docs.some(doc => !isDocumentReady(doc))) return;
 
     setIsAnalyzing(true);
@@ -79,14 +83,15 @@ export default function App() {
     let analysisError = "Opportunity analysis failed. Please try again.";
 
     try {
+      const sample = evaluation.sampleOnly ? syntheticTestInput() : null;
       const res = await fetch('/api/analyze-opportunity', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: newTitle,
-          solicitationNumber: newSolicitation,
-          issuingOrganization: newIssuingOrg,
-          companyProfile,
+          title: sample?.title ?? newTitle,
+          solicitationNumber: sample?.solicitationNumber ?? newSolicitation,
+          issuingOrganization: sample?.issuingOrganization ?? newIssuingOrg,
+          companyProfile: aiTestMode ? SYNTHETIC_TEST_PROFILE : companyProfile,
           documents: docs
         })
       });
@@ -130,6 +135,12 @@ export default function App() {
 
   const handleGenerateProposal = async () => {
     if (!activeOpportunity || !activeOpportunity.analysis) return;
+    if (evaluation.enabled && activeOpportunity.isDemo) {
+      setOpportunities(prev=>prev.map(o=>o.id===activeOpportunity.id ? {...o,proposalDraft:DEMO_PROPOSAL}:o));
+      setActiveTab('proposal');
+      return;
+    }
+    if (evaluation.enabled && !aiTestMode) return;
 
     setIsGeneratingProposal(true);
 
@@ -138,7 +149,7 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          companyProfile,
+          companyProfile: aiTestMode ? SYNTHETIC_TEST_PROFILE : companyProfile,
           analysis: activeOpportunity.analysis
         })
       });
@@ -196,6 +207,7 @@ export default function App() {
   };
 
   const handleRegenerateSection = async (sectionId: string, instruction: string) => {
+    if (evaluation.enabled) { alert('AI section refinement is disabled during limited evaluation. You can edit fictional text locally.'); return; }
     if (!activeOpportunity || !activeOpportunity.proposalDraft) return;
 
     setIsGeneratingProposal(true);
@@ -266,7 +278,7 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          companyProfile,
+          companyProfile: aiTestMode ? SYNTHETIC_TEST_PROFILE : companyProfile,
           analysis: activeOpportunity.analysis,
           proposal: activeOpportunity.proposalDraft
         })
@@ -316,6 +328,12 @@ export default function App() {
         onNewOpportunity={handleNewOpportunity}
       />
 
+      {evaluation.enabled && <aside className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">
+        <strong>Limited evaluation — fictional data only.</strong> {aiTestMode ?
+          `Live AI on the fixed synthetic RFP: up to ${evaluation.accountLimit} actions per AWS account and ${evaluation.globalLimit} shared daily (UTC), subject to provider availability. Readiness review is local. ${evaluation.sampleOnly ? "Custom uploads are disabled. " : ""}` :
+          "Preloaded walkthrough only; live AI requires an approved test account. Custom uploads are disabled. "}
+        Do not submit real bids or enter personal or confidential information. Results require human review.
+      </aside>}
       {/* Main Content Area */}
       <main className="flex-1 w-full min-w-0">
         {activeTab === 'landing' && (
@@ -324,6 +342,8 @@ export default function App() {
             onTryDemoClick={handleLoadDemo}
             onOpenAboutTech={() => setIsAboutTechOpen(true)}
             onCompanyProfileClick={() => setActiveTab('company')}
+            evaluationMode={evaluation.enabled}
+            liveEvaluation={aiTestMode}
           />
         )}
 
@@ -346,6 +366,8 @@ export default function App() {
             setDocuments={setNewDocs}
             onStartAnalysis={handleStartAnalysis}
             aiTestMode={aiTestMode}
+            sampleOnly={evaluation.sampleOnly}
+            evaluationMode={evaluation.enabled}
             isAnalyzing={isAnalyzing}
           />
         )}

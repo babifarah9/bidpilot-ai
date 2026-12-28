@@ -18,6 +18,8 @@ type Props = {
   onTryDemoClick: () => void;
   onOpenAboutTech: () => void;
   onCompanyProfileClick: () => void;
+  evaluationMode?: boolean;
+  liveEvaluation?: boolean;
 };
 
 export const LandingView: React.FC<Props> = ({
@@ -25,6 +27,7 @@ export const LandingView: React.FC<Props> = ({
   onTryDemoClick,
   onOpenAboutTech,
   onCompanyProfileClick,
+  evaluationMode = false, liveEvaluation = false,
 }) => {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -47,7 +50,7 @@ export const LandingView: React.FC<Props> = ({
 
           {/* Subheadline */}
           <p className="mt-6 text-lg sm:text-xl text-slate-300 max-w-3xl mx-auto font-normal leading-relaxed">
-            BidPilot AI analyzes complete RFP, RFQ, grant and tender packages, identifies compliance gaps, and generates a solicitation-aligned proposal draft using Gemini.
+            {evaluationMode ? "Explore the fictional procurement workflow, view qualification and compliance results, and export a draft. Approved evaluators can run live Gemini analysis and drafting on the fixed synthetic RFP." : "BidPilot AI analyzes procurement packages, identifies compliance gaps, and assists with solicitation-aligned proposal drafts using Gemini."}
           </p>
 
           {/* CTA Group */}
@@ -56,7 +59,7 @@ export const LandingView: React.FC<Props> = ({
               onClick={onAnalyzeClick}
               className="w-full sm:w-auto px-8 py-4 bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-base rounded-xl transition shadow-xl shadow-teal-500/20 flex items-center justify-center gap-2 group cursor-pointer"
             >
-              <span>Analyze an Opportunity</span>
+              <span>{evaluationMode ? liveEvaluation ? "Run Live Synthetic Evaluation" : "Explore Evaluation Workspace" : "Analyze an Opportunity"}</span>
               <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition" />
             </button>
 
@@ -96,7 +99,7 @@ export const LandingView: React.FC<Props> = ({
             </div>
             <h3 className="text-xl font-bold text-slate-900 mb-2">Multi-Document Analysis</h3>
             <p className="text-slate-600 text-sm leading-relaxed mb-4">
-              Upload complete opportunity packages including RFPs, SOWs, Excel pricing schedules, and amendments (.pdf, .docx, .xlsx, .xls, .csv).
+              {evaluationMode ? "Inspect fictional RFPs, SOWs, pricing schedules and amendments in the preloaded walkthrough. Live evaluation uses the fixed synthetic RFP." : "Upload complete opportunity packages including RFPs, SOWs, Excel pricing schedules, and amendments (.pdf, .docx, .xlsx, .xls, .csv)."}
             </p>
             <ul className="text-xs text-slate-500 space-y-1.5 font-medium">
               <li className="flex items-center gap-2">
@@ -134,7 +137,7 @@ export const LandingView: React.FC<Props> = ({
             </div>
             <h3 className="text-xl font-bold text-slate-900 mb-2">Grounded Proposal Draft & Review</h3>
             <p className="text-slate-600 text-sm leading-relaxed mb-4">
-              Generates a full solicitation-aligned proposal draft grounded strictly in source documents and your company profile with zero invented credentials.
+              Drafts against source documents and company evidence. Missing information is flagged; citations, statements and credentials require human verification.
             </p>
             <ul className="text-xs text-slate-500 space-y-1.5 font-medium">
               <li className="flex items-center gap-2">
@@ -196,7 +199,7 @@ export const LandingView: React.FC<Props> = ({
             <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/80">
               <span className="text-xs font-bold text-teal-400">Steps 11–14</span>
               <h4 className="font-semibold text-white mt-1">Proposal & Readiness Review</h4>
-              <p className="text-xs text-slate-400 mt-1">Generate full 30+ section draft, refine sections, run readiness review, and export PDF/DOCX.</p>
+              <p className="text-xs text-slate-400 mt-1">{evaluationMode ? "Explore proposal sections, run the synthetic readiness checklist where enabled, and export PDF/DOCX." : "Generate a solicitation-aligned draft, refine sections, run readiness review, and export PDF/DOCX."}</p>
             </div>
           </div>
         </div>

@@ -33,6 +33,8 @@ type Props = {
   onStartAnalysis: (docs: OpportunityDocument[]) => void;
   isAnalyzing: boolean;
   aiTestMode?: boolean;
+  sampleOnly?: boolean;
+  evaluationMode?: boolean;
 };
 
 const DOCUMENT_TYPES: DocumentType[] = [
@@ -77,7 +79,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
   setDocuments,
   onStartAnalysis,
   isAnalyzing,
-  aiTestMode = false
+  aiTestMode = false, sampleOnly = false, evaluationMode = false
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -93,7 +95,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
   };
 
   const handleFileSelect = async (files: FileList | null) => {
-    if (!files || files.length === 0 || uploading.current) return;
+    if (sampleOnly || !files || files.length === 0 || uploading.current) return;
     setUploadError(null);
 
     const allowedExtensions = ['pdf', 'docx', 'xlsx', 'xls', 'csv'];
@@ -220,7 +222,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
     <div className="max-w-6xl mx-auto px-4 py-8">
       {aiTestMode && (
         <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950" role="status">
-          <strong>Seller-only Gemini test.</strong> Upload the original synthetic TEST-2027-001 PDF or load the fixed, pre-extracted fictional test package. Analysis and proposal generation use only fixed fictional source data; the readiness checklist runs locally. Custom-section AI refinement and general buyer AI remain disabled.
+          <strong>Limited Gemini evaluation.</strong> {sampleOnly ? "Load the built-in fictional test package. Custom uploads are disabled." : "Upload the original synthetic TEST-2027-001 PDF or load the fixed, pre-extracted fictional test package."} Analysis and proposal generation use only fixed fictional source data; the readiness checklist runs locally. Custom-section AI refinement is disabled.
         </div>
       )}
       {/* Title Header */}
@@ -231,7 +233,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
         </div>
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Multi-Document Procurement Package</h1>
         <p className="text-sm text-slate-600 mt-1">
-          Upload all RFPs, RFQs, SOWs, amendments, pricing workbooks, and compliance attachments. BidPilot AI analyzes all files together.
+          {sampleOnly ? "Explore the provided fictional procurement package. No real documents or company information are required." : "Upload all RFPs, RFQs, SOWs, amendments, pricing workbooks, and compliance attachments. BidPilot AI analyzes all files together."}
         </p>
       </div>
 
@@ -249,6 +251,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
             <input
               type="text"
               required
+              disabled={sampleOnly}
               className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
               placeholder="e.g. Enterprise Cloud Modernization"
               value={opportunityTitle}
@@ -263,6 +266,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
             <input
               type="text"
               className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+              disabled={sampleOnly}
               placeholder="e.g. VA-26-00412"
               value={solicitationNumber}
               onChange={(e) => setSolicitationNumber(e.target.value)}
@@ -276,6 +280,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
             <input
               type="text"
               className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+              disabled={sampleOnly}
               placeholder="e.g. Department of Veterans Affairs"
               value={issuingOrganization}
               onChange={(e) => setIssuingOrganization(e.target.value)}
@@ -288,13 +293,13 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
       <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm mb-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900">Upload Procurement Documents</h2>
+            <h2 className="text-base font-bold text-slate-900">{sampleOnly ? "Fictional Procurement Package" : "Upload Procurement Documents"}</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              <span className="font-semibold text-teal-700">Supported files:</span> PDF (.pdf), Word (.docx), Excel (.xlsx, .xls), CSV (.csv)
+              {sampleOnly ? "Built-in sample only; custom file uploads disabled." : <><span className="font-semibold text-teal-700">Supported files:</span> PDF (.pdf), Word (.docx), Excel (.xlsx, .xls), CSV (.csv)</>}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            {!sampleOnly && <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
@@ -302,7 +307,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
             >
               <Upload className="w-3.5 h-3.5" />
               <span>Upload Files</span>
-            </button>
+            </button>}
             <button
               type="button"
               onClick={() => {
@@ -332,7 +337,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
         )}
 
         {/* Drop Zone */}
-        <div
+        {!sampleOnly && <div
           onDragOver={(e) => {
             e.preventDefault();
             setIsDragging(true);
@@ -369,7 +374,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
           <p className="text-xs text-slate-500 mt-1">
             Multiple file selection supported. Select all RFP, SOW, Amendment, and Pricing files together.
           </p>
-        </div>
+        </div>}
       </div>
 
       {/* Uploaded Files Table */}
@@ -479,7 +484,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
         <div>
           <h3 className="font-bold text-base">{isUploading ? "Extracting documents" : hasUnreadyDocuments ? "Document extraction needs attention" : "Ready for Package Reconciliation & Fit Evaluation"}</h3>
           <p className="text-xs text-slate-400 mt-1">
-            {hasUnreadyDocuments ? 'Wait for extraction to finish, or remove and replace failed or scanned documents.' : documents.length > 0
+            {evaluationMode && !aiTestMode ? 'Live AI requires an approved test account. Use Try Demo to explore preloaded results.' : hasUnreadyDocuments ? 'Wait for extraction to finish, or remove and replace failed or scanned documents.' : documents.length > 0
               ? `${documents.length} document(s) extracted and ready for AI analysis.`
               : 'No files uploaded yet? Load a sample package to evaluate.'}
           </p>
@@ -493,7 +498,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
             if (!documents.length) setDocuments(docs);
             onStartAnalysis(docs);
           }}
-          disabled={isAnalyzing || isUploading || hasUnreadyDocuments}
+          disabled={isAnalyzing || isUploading || hasUnreadyDocuments || (evaluationMode && !aiTestMode)}
           className="px-8 py-3.5 bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-base rounded-xl transition flex items-center gap-2.5 shadow-lg shadow-teal-500/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 w-full sm:w-auto justify-center"
         >
           {isAnalyzing ? (

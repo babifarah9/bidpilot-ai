@@ -80,7 +80,7 @@ async function startServer() {
 
       if (isSyntheticTest) {
         if (!isSyntheticTestPackage(documents)) {
-          return res.status(422).json({ success: false, error: "Seller test mode accepts only the original synthetic TEST-2027-001 PDF." });
+          return res.status(422).json({ success: false, error: "Limited evaluation accepts only the original synthetic TEST-2027-001 PDF." });
         }
         // Reconstruct every outbound field from fixed, trusted test data.
         // Never forward any client-supplied title, profile, metadata or text in test mode.
@@ -118,7 +118,7 @@ async function startServer() {
       }
 
       if (marketplaceEnabled && process.env.MARKETPLACE_AI_TEST_MODE === "true" && !isSyntheticProposalRequest(req.body)) {
-        return res.status(422).json({ success: false, error: "Seller test mode accepts only the analyzed TEST-2027-001 synthetic RFP and no additional instructions." });
+        return res.status(422).json({ success: false, error: "Limited evaluation accepts only the analyzed TEST-2027-001 synthetic RFP and no additional instructions." });
       }
       const proposalDraft = await generateFullProposalDraft(
         analysis,
@@ -149,7 +149,7 @@ async function startServer() {
 
       if (marketplaceEnabled && process.env.MARKETPLACE_AI_TEST_MODE === "true") {
         const review = reviewSyntheticDraft(req.body);
-        if (!review) return res.status(422).json({success: false,error:"Seller test accepts only the TEST-2027-001 synthetic proposal."});
+        if (!review) return res.status(422).json({success: false,error:"Limited evaluation accepts only the TEST-2027-001 synthetic proposal."});
         return res.json({success:true,readinessReview:review});
       }
 

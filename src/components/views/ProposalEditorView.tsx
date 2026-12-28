@@ -24,13 +24,14 @@ type Props = {
   onUpdateSection: (sectionId: string, newContent: string) => void;
   onRegenerateSection: (sectionId: string, instruction: string) => void;
   isGenerating: boolean;
+  disableAiRefinement?: boolean;
 };
 
 export const ProposalEditorView: React.FC<Props> = ({
   proposal,
   onUpdateSection,
   onRegenerateSection,
-  isGenerating
+  isGenerating, disableAiRefinement=false
 }) => {
   const [activeSectionId, setActiveSectionId] = useState<string>(proposal.sections[0]?.id || '');
   const [editingContent, setEditingContent] = useState<string>('');
@@ -74,7 +75,7 @@ export const ProposalEditorView: React.FC<Props> = ({
         <div>
           <div className="flex items-center gap-2 text-teal-700 text-xs font-semibold uppercase tracking-wider mb-1">
             <PenTool className="w-4 h-4" />
-            <span>AI Proposal Engine</span>
+            <span>{proposal.generationMode === "LOCAL_SAMPLE" ? "Local Sample Template — no AI request" : "AI Proposal Engine"}</span>
           </div>
           <h1 className="text-2xl font-bold text-slate-900">Solicitation-Aligned First-Draft Proposal</h1>
           <p className="text-sm text-slate-600 mt-1">
@@ -172,7 +173,7 @@ export const ProposalEditorView: React.FC<Props> = ({
                 </div>
 
                 {/* AI Quick Actions Bar */}
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl mb-6 flex flex-wrap items-center gap-2 text-xs">
+                {!disableAiRefinement && proposal.generationMode !== "LOCAL_SAMPLE" && <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl mb-6 flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-bold text-slate-600 flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5 text-teal-600" /> AI Refine:
                   </span>
@@ -208,7 +209,7 @@ export const ProposalEditorView: React.FC<Props> = ({
                   >
                     Improve Compliance
                   </button>
-                </div>
+                </div>}
 
                 {/* Content Editor / Viewer */}
                 {isEditing ? (

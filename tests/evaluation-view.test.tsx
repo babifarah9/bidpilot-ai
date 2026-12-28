@@ -23,3 +23,12 @@ test('external walkthrough without invitation clearly disables live analysis',()
   assert.match(landing,/Approved evaluators can run live Gemini/);
   assert.doesNotMatch(landing,/zero invented credentials|30\+/);
 });
+test('local sample view labels the action and hides customer upload controls',()=>{
+  const html=renderToStaticMarkup(<OpportunityWorkspaceView {...common} localSampleMode sampleOnly evaluationMode/>);
+  assert.match(html,/Run Sample Assessment/);
+  assert.match(html,/No external AI requests/);
+  assert.doesNotMatch(html,/type="file"|Upload Files|Start AI Analysis/);
+  const landing=renderToStaticMarkup(<LandingView onAnalyzeClick={noop} onTryDemoClick={noop} onOpenAboutTech={noop} onCompanyProfileClick={noop} evaluationMode localSampleMode/>);
+  assert.match(landing,/Run Interactive Sample/);
+  assert.match(landing,/without external AI or custom uploads/);
+});

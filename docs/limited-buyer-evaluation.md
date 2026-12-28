@@ -62,3 +62,17 @@ Official references:
 - https://docs.aws.amazon.com/marketplace/latest/userguide/saas-create-product.html
 - https://render.com/docs/free
 - https://aistudio.google.com/docs/terms
+
+## Interactive fixed sample (optional; no model usage)
+
+Keep `MARKETPLACE_AI_ENABLED=false` and `MARKETPLACE_AI_TEST_MODE=true`.
+Set `MARKETPLACE_FREE_SAMPLE_ENABLED=true` only after the change is reviewed and deployed for Limited testing.
+All active non-seller license holders then access the built-in TEST-2027-001 assessment, fixed five-section proposal template, and local readiness checklist.
+This is a curated teaching example, not live AI inference or arbitrary-file parsing. No customer prompts or data reach Gemini.
+The seller's live synthetic smoke-test workflow remains separate. External invitations do not bypass the local mode when the flag is enabled.
+Sample actions use an independent 20/account and 100/shared daily UTC quota; no metered usage or overage is billed by the app.
+The existing authentication, current license checks, same-origin checks and separate quota apply; revocation blocks the API.
+Export files indicate fictional data, local sample and no submission.
+
+The privacy notice at /marketplace/privacy is accessible before registration. Account/privacy/security support: bfarah@converture.com.
+Before public visibility, review the AWS seller requirements and reconcile the listing with actual feature limits. Operational prerequisites remain: verified email notification, protected year-long security audit retention, a verified account-deletion/backup-retention procedure, and production reliability and cost controls. No public visibility or paid services are authorized by this change.

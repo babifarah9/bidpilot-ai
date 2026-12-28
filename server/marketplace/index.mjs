@@ -22,7 +22,7 @@ function page(res,title,body,status=200) {
   }).send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | BidPilot AI</title><style>
   *{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#081b38;color:#e6f0ff;margin:0;min-height:100vh;display:grid;place-items:center;padding:24px}main{width:min(100%,520px);padding:32px;border-radius:18px;background:#102b53;border:1px solid #315480}h1{font-size:26px;margin:12px 0}p{line-height:1.5;color:#d4e4f7}label{display:block;margin:16px 0 6px;font-weight:600}input:not([type=checkbox]){display:block;width:100%;border:1px solid #698ab3;background:#091f41;color:white;padding:12px;border-radius:8px;font:inherit}button,.button{display:inline-block;background:#4cddf3;color:#07213c;padding:12px 18px;border:0;border-radius:8px;font-weight:700;font-size:16px;text-decoration:none;cursor:pointer;margin-top:18px}a{color:#91ddff}small{color:#a5c7e9}.brand{font-weight:800;color:#69e3f4}.check{font-size:14px;line-height:1.5;font-weight:400}.status{padding:12px;background:#092147;border-radius:8px}.foot{margin-top:24px;font-size:13px}</style>
   <main><div class="brand">BidPilot AI <small>by Converture</small></div><h1>${esc(title)}</h1>${body}
-  <p class="foot">Need help? Contact <a href="mailto:bfarah@converture.com">bfarah@converture.com</a> for account, product, or security support.</p></main></html>`);
+  <p class="foot">Need help? Contact <a href="mailto:bfarah@converture.com">bfarah@converture.com</a> for account, product, or security support. <a href="/marketplace/privacy">Privacy &amp; data notice</a>.</p></main></html>`);
 }
 const notice = "<p class='status'>Free edition: usage is limited. Use only public or synthetic procurement information. Live AI uses an external generative AI service (Google Gemini). Under its free-tier terms, input and output can be used for service improvement and human review. Do not submit confidential, personal, export-controlled, or otherwise restricted data. For adult professional evaluation only.</p>";
 const signInForm = msg => `${msg ? "<p>"+esc(msg)+"</p>" : ""}${notice}<form method="post" action="/marketplace/login"><label>Email address</label><input name="email" type="email" required maxlength="254" autocomplete="email"><label>Password</label><input name="password" type="password" required minlength="12" maxlength="128" autocomplete="current-password"><button>Sign in</button></form><p>New buyer? Start from the AWS Marketplace product listing.</p>`;
@@ -44,6 +44,8 @@ export function configuration(env=process.env) {
       !queue.pathname.startsWith("/"+env.AWS_MARKETPLACE_SELLER_ACCOUNT_ID+"/")) throw new Error("Expected dedicated seller-owned standard SQS queue URL");
   const aiEnabled = env.MARKETPLACE_AI_ENABLED === "true";
   const aiTestMode = env.MARKETPLACE_AI_TEST_MODE === "true";
+  const freeSampleEnabled = env.MARKETPLACE_FREE_SAMPLE_ENABLED === "true";
+  if (freeSampleEnabled && (!aiTestMode || aiEnabled)) throw new Error("Free sample requires restricted synthetic mode");
   // Explicit invitation only. A valid AWS subscription alone does not grant live AI.
   const invitedAccounts = (env.MARKETPLACE_AI_TEST_BUYER_ACCOUNT_IDS || "").trim();
   const aiTestBuyerAccounts = invitedAccounts ? [...new Set(invitedAccounts.split(",").map(s=>s.trim()))] : [];
@@ -54,7 +56,7 @@ export function configuration(env=process.env) {
   return { origin, databaseUrl: env.MARKETPLACE_DATABASE_URL, queueUrl: queue.toString(),
     region: env.AWS_REGION || "us-east-1", productId: env.AWS_MARKETPLACE_PRODUCT_ID,
     productCode: env.AWS_MARKETPLACE_PRODUCT_CODE, sellerAccountId: env.AWS_MARKETPLACE_SELLER_ACCOUNT_ID,
-    aiEnabled, aiTestMode, aiTestBuyerAccounts, accountAiLimit: limit(env.MARKETPLACE_AI_PER_ACCOUNT_DAY,3,20),
+    aiEnabled, aiTestMode, aiTestBuyerAccounts, freeSampleEnabled, sampleAccountLimit:20, sampleGlobalLimit:100, accountAiLimit: limit(env.MARKETPLACE_AI_PER_ACCOUNT_DAY,3,20),
     globalAiLimit: limit(env.MARKETPLACE_AI_GLOBAL_DAY,10,100), accountParseLimit: 20, globalParseLimit: 100 };
 }
 // Single shared polling loop. On-demand refresh tolerates Render cold-starts,
@@ -106,7 +108,8 @@ function requestLimiter(windowMs, perKey, global) {
 // This does not grant a license, and must only be used after session and
 // active-license checks. The operator verifies invitees are adult professional
 // evaluators in supported US/Canada locations before adding their AWS account.
-const syntheticAccess = (config,buyer) => Boolean(config.aiTestMode && buyer?.active &&
+const localSampleAccess = (config,buyer) => Boolean(config.freeSampleEnabled && config.aiTestMode && !config.aiEnabled && buyer?.active && buyer.aws_account_id !== config.sellerAccountId);
+const syntheticAccess = (config,buyer) => Boolean(config.aiTestMode && buyer?.active && !localSampleAccess(config,buyer) &&
   (buyer.aws_account_id === config.sellerAccountId || config.aiTestBuyerAccounts?.includes(buyer.aws_account_id)));
 const externalPreview = (config,buyer) => Boolean(config.aiTestMode && buyer &&
   buyer.aws_account_id !== config.sellerAccountId);
@@ -117,6 +120,7 @@ const syntheticQuota = (config,buyer) => ({
 const evaluationNotice = (config,buyer) => {
   if (!config.aiTestMode) return "";
   if (!buyer?.active) return "<p>Live evaluation is available only with an active license and an approved test account.</p>";
+  if (localSampleAccess(config,buyer)) return `<p class="status">Free fictional evaluation: run the built-in sample assessment, proposal template and readiness checklist without external AI. Custom uploads and live AI are disabled for this account. ${config.sampleAccountLimit} sample actions per account and ${config.sampleGlobalLimit} shared daily (UTC). Do not enter real or personal data.</p>`;
   if (!syntheticAccess(config,buyer)) return "<p>Limited evaluation: explore the preloaded fictional walkthrough. Live AI requires a separately approved test account. Custom uploads are disabled.</p>";
   const quotas=syntheticQuota(config,buyer);
   return `<p class="status">Limited evaluation: live AI uses only the built-in fictional RFP and fictional company profile. ${quotas.account} AI actions per AWS account per UTC day; ${quotas.global} shared across evaluation accounts. Actions that encounter errors may consume allowance. AI availability is not guaranteed. Readiness review is local. Do not enter real or personal data. ${externalPreview(config,buyer) ? "Custom uploads and AI refinement are disabled." : "Only the original synthetic RFP is supported for AI analysis."}</p>`;
@@ -193,6 +197,7 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
     await establish(res,buyer.aws_account_id);
     return res.redirect(303,"/marketplace/account");
   }));
+  app.get("/marketplace/privacy",(req,res)=>page(res,"Privacy and data notice",'<p>This free edition is for fictional professional evaluation, not production procurement. Do not enter confidential, personal, export-controlled or other restricted information into the workspace.</p><p>Account registration stores your email, password hash, AWS account and license identifiers, event status, session and registration token hashes, and usage counters. Payment information is handled by AWS, not this app. The free workspace is temporary; keep any exported fictional work locally.</p><p>Service providers include AWS Marketplace and SQS, Render hosting, and Neon PostgreSQL. Approved live synthetic tests send only the fixed fictional RFP and profile to Google Gemini; the local sample uses no external AI. Gemini free-tier processing may be used for service improvement and human review.</p><p>To request account access, correction, deletion, or report a security issue, email <a href="mailto:bfarah@converture.com">bfarah@converture.com</a>. Do not send passwords, tokens, or confidential procurement material. Applicable retention and deletion terms are in the Marketplace EULA.</p>'));
   app.get("/marketplace/login",(req,res)=>page(res,"Sign in",signInForm()));
   app.post("/marketplace/login",limitLogin,sameOrigin,form,safe(async(req,res)=>{
     const email=emailAddress(req.body?.email);
@@ -219,7 +224,8 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
     const buyer=await session(req);
     const allowed=syntheticAccess(config,buyer);
     return res.set("Cache-Control","no-store").json({enabled:true,signedIn:Boolean(buyer),aiTestMode:allowed,
-      evaluationMode:Boolean(config.aiTestMode),sampleOnly:externalPreview(config,buyer),
+      evaluationMode:Boolean(config.aiTestMode),localSampleMode:localSampleAccess(config,buyer),
+      ...(localSampleAccess(config,buyer) ? {sampleAccountLimit:config.sampleAccountLimit,sampleGlobalLimit:config.sampleGlobalLimit} : {}),sampleOnly:externalPreview(config,buyer),
       ...(allowed ? {aiAccountLimit:syntheticQuota(config,buyer).account,aiGlobalLimit:syntheticQuota(config,buyer).global} : {})});
   }));
   app.use("/api",async(req,res,next)=>{
@@ -235,11 +241,13 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
         const parse=req.path==="/parse-document";
         if(parse && externalPreview(config,current)) return res.status(403).json({success:false,error:"Custom uploads are disabled during limited buyer evaluation. Use the built-in fictional package."});
         const approvedTest = syntheticAccess(config,current);
+        const freeSample = localSampleAccess(config,current) && ["/analyze-opportunity","/generate-proposal","/readiness-review"].includes(req.path);
         const localReview = approvedTest && req.path === "/readiness-review";
         const syntheticTest = approvedTest && ["/analyze-opportunity", "/generate-proposal"].includes(req.path);
-        if(!parse && !localReview && !config.aiEnabled && !syntheticTest) return res.status(503).json({success:false,error:"AI service not enabled for the current free plan"});
+        if(!parse && !localReview && !freeSample && !config.aiEnabled && !syntheticTest) return res.status(503).json({success:false,error:"AI service not enabled for the current free plan"});
         const quotas=approvedTest ? syntheticQuota(config,current) : {account:config.accountAiLimit,global:config.globalAiLimit};
-        const allowed=await store.reserve(current.aws_account_id,localReview?"review":parse?"parse":"ai",localReview?10:parse?config.accountParseLimit:quotas.account,localReview?10:parse?config.globalParseLimit:quotas.global);
+        const allowed=await store.reserve(current.aws_account_id,freeSample?"sample":localReview?"review":parse?"parse":"ai",freeSample?config.sampleAccountLimit:localReview?10:parse?config.accountParseLimit:quotas.account,freeSample?config.sampleGlobalLimit:localReview?10:parse?config.globalParseLimit:quotas.global);
+        res.locals.freeSample=freeSample;
         if(!allowed) return res.status(429).json({success:false,error:"Free usage allowance reached. Try again tomorrow (UTC)."});
       }
       res.set("Cache-Control","no-store"); next();

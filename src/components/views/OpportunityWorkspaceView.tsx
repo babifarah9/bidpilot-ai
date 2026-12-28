@@ -33,6 +33,7 @@ type Props = {
   onStartAnalysis: (docs: OpportunityDocument[]) => void;
   isAnalyzing: boolean;
   aiTestMode?: boolean;
+  localSampleMode?: boolean;
   sampleOnly?: boolean;
   evaluationMode?: boolean;
 };
@@ -79,7 +80,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
   setDocuments,
   onStartAnalysis,
   isAnalyzing,
-  aiTestMode = false, sampleOnly = false, evaluationMode = false
+  aiTestMode = false, localSampleMode = false, sampleOnly = false, evaluationMode = false
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -220,6 +221,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
+      {localSampleMode && <div className="mb-5 rounded-xl border border-teal-300 bg-teal-50 p-4 text-sm text-teal-950" role="status"><strong>Interactive fictional sample.</strong> Run the fixed assessment, proposal template and local readiness checklist. No external AI requests. Custom uploads are disabled.</div>}
       {aiTestMode && (
         <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950" role="status">
           <strong>Limited Gemini evaluation.</strong> {sampleOnly ? "Load the built-in fictional test package. Custom uploads are disabled." : "Upload the original synthetic TEST-2027-001 PDF or load the fixed, pre-extracted fictional test package."} Analysis and proposal generation use only fixed fictional source data; the readiness checklist runs locally. Custom-section AI refinement is disabled.
@@ -312,7 +314,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
               type="button"
               onClick={() => {
                 
-                if (aiTestMode) {
+                if (aiTestMode || localSampleMode) {
                   const sample=syntheticTestInput();
                   setOpportunityTitle(sample.title);
                   setSolicitationNumber(sample.solicitationNumber);
@@ -324,7 +326,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
               className="px-3.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs rounded-xl border border-teal-200 transition flex items-center gap-1.5 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-teal-600" />
-              <span>{aiTestMode ? "Load Synthetic Test Package" : "Load Sample RFP Package"}</span>
+              <span>{aiTestMode || localSampleMode ? "Load Synthetic Test Package" : "Load Sample RFP Package"}</span>
             </button>
           </div>
         </div>
@@ -484,8 +486,8 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
         <div>
           <h3 className="font-bold text-base">{isUploading ? "Extracting documents" : hasUnreadyDocuments ? "Document extraction needs attention" : "Ready for Package Reconciliation & Fit Evaluation"}</h3>
           <p className="text-xs text-slate-400 mt-1">
-            {evaluationMode && !aiTestMode ? 'Live AI requires an approved test account. Use Try Demo to explore preloaded results.' : hasUnreadyDocuments ? 'Wait for extraction to finish, or remove and replace failed or scanned documents.' : documents.length > 0
-              ? `${documents.length} document(s) extracted and ready for AI analysis.`
+            {evaluationMode && !aiTestMode && !localSampleMode ? 'Live AI requires an approved test account. Use Try Demo to explore preloaded results.' : hasUnreadyDocuments ? 'Wait for extraction to finish, or remove and replace failed or scanned documents.' : documents.length > 0
+              ? `${documents.length} document(s) extracted and ready for ${localSampleMode ? "sample assessment" : "AI analysis"}.`
               : 'No files uploaded yet? Load a sample package to evaluate.'}
           </p>
         </div>
@@ -494,11 +496,11 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
           type="button"
           onClick={() => {
             if (isUploading || hasUnreadyDocuments) return;
-            const docs = documents.length ? documents : aiTestMode ? syntheticTestInput().documents : DEMO_DOCUMENTS;
+            const docs = documents.length ? documents : aiTestMode || localSampleMode ? syntheticTestInput().documents : DEMO_DOCUMENTS;
             if (!documents.length) setDocuments(docs);
             onStartAnalysis(docs);
           }}
-          disabled={isAnalyzing || isUploading || hasUnreadyDocuments || (evaluationMode && !aiTestMode)}
+          disabled={isAnalyzing || isUploading || hasUnreadyDocuments || (evaluationMode && !aiTestMode && !localSampleMode)}
           className="px-8 py-3.5 bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-base rounded-xl transition flex items-center gap-2.5 shadow-lg shadow-teal-500/20 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 w-full sm:w-auto justify-center"
         >
           {isAnalyzing ? (
@@ -509,7 +511,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
           ) : (
             <>
               <Sparkles className="w-5 h-5" />
-              <span>Start AI Analysis {documents.length === 0 ? '(With Sample Package)' : ''}</span>
+              <span>{localSampleMode ? "Run Sample Assessment" : "Start AI Analysis"} {documents.length === 0 ? '(With Sample Package)' : ''}</span>
               <ArrowRight className="w-5 h-5" />
             </>
           )}

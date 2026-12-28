@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 
 import { DEMO_DOCUMENTS } from '../../data/demoData';
+import { syntheticTestInput } from '../../utils/syntheticAiTest';
 
 type Props = {
   opportunityTitle: string;
@@ -219,9 +220,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
     <div className="max-w-6xl mx-auto px-4 py-8">
       {aiTestMode && (
         <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950" role="status">
-          <strong>Seller-only Gemini test.</strong> Upload only the original synthetic TEST-2027-001 PDF.
-          Analysis uses a fixed fictional company profile; your entered profile and other input will not be sent to Gemini.
-          Proposal generation and other live AI features remain disabled.
+          <strong>Seller-only Gemini test.</strong> Upload the original synthetic TEST-2027-001 PDF or load the fixed, pre-extracted fictional test package. Analysis and proposal generation use only fixed fictional source data; the readiness checklist runs locally. Custom-section AI refinement and general buyer AI remain disabled.
         </div>
       )}
       {/* Title Header */}
@@ -308,13 +307,19 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
               type="button"
               onClick={() => {
                 
-                setDocuments(DEMO_DOCUMENTS);
+                if (aiTestMode) {
+                  const sample=syntheticTestInput();
+                  setOpportunityTitle(sample.title);
+                  setSolicitationNumber(sample.solicitationNumber);
+                  setIssuingOrganization(sample.issuingOrganization);
+                  setDocuments(sample.documents);
+                } else setDocuments(DEMO_DOCUMENTS);
               }}
               disabled={isUploading}
               className="px-3.5 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 font-bold text-xs rounded-xl border border-teal-200 transition flex items-center gap-1.5 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-teal-600" />
-              <span>Load Sample RFP Package</span>
+              <span>{aiTestMode ? "Load Synthetic Test Package" : "Load Sample RFP Package"}</span>
             </button>
           </div>
         </div>
@@ -476,7 +481,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
           <p className="text-xs text-slate-400 mt-1">
             {hasUnreadyDocuments ? 'Wait for extraction to finish, or remove and replace failed or scanned documents.' : documents.length > 0
               ? `${documents.length} document(s) extracted and ready for AI analysis.`
-              : 'No custom files uploaded yet? Clicking Start AI Analysis will automatically evaluate sample RFP package.'}
+              : 'No files uploaded yet? Load a sample package to evaluate.'}
           </p>
         </div>
 
@@ -484,7 +489,7 @@ export const OpportunityWorkspaceView: React.FC<Props> = ({
           type="button"
           onClick={() => {
             if (isUploading || hasUnreadyDocuments) return;
-            const docs = documents.length ? documents : DEMO_DOCUMENTS;
+            const docs = documents.length ? documents : aiTestMode ? syntheticTestInput().documents : DEMO_DOCUMENTS;
             if (!documents.length) setDocuments(docs);
             onStartAnalysis(docs);
           }}

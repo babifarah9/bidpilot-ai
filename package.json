@@ -15,7 +15,8 @@
     "test:qualification": "node --import tsx --test tests/qualification.test.ts",
     "test:synthetic": "node --import tsx --test tests/synthetic-analysis.test.ts",
     "test:synthetic-proposal": "node --import tsx --test tests/synthetic-proposal.test.ts",
-    "test:synthetic-readiness": "node --import tsx --test tests/synthetic-readiness.test.ts"
+    "test:synthetic-readiness": "node --import tsx --test tests/synthetic-readiness.test.ts",
+    "test:exports": "node --import tsx --test tests/export-package.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-marketplace-metering": "3.1196.0",
@@ -29,6 +30,7 @@
     "lucide-react": "^0.546.0",
     "mammoth": "^1.12.0",
     "motion": "^12.23.24",
+    "pdf-lib": "1.17.1",
     "pdf-parse": "^2.4.5",
     "pg": "8.23.1",
     "react": "^19.0.1",

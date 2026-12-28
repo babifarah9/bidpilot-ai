@@ -139,17 +139,18 @@ test("HTTP lifecycle: token validation, registration, pending access, active acc
   assert.equal((await post("/api/analyze-opportunity",{})).status,401);
 });
 
-test("seller-only synthetic test permits only entitled seller analysis and proposal, preserves CSRF and quotas", async t => {
+test("seller-only synthetic test permits entitled seller analysis, proposal and local review with separate quotas", async t => {
   const testConfig={...config,aiEnabled:false,aiTestMode:true};
-  let sessionAccount=sellerAccountId, active=true, reserves=0;
+  let sessionAccount=sellerAccountId, active=true, reserves=0, reviewReserves=0;
   const fakeStore={
     getSession:async()=>({aws_account_id:sessionAccount,active}),
-    reserve:async()=>{reserves++; return reserves<=2;}
+    reserve:async(_account,category)=>{if(category==="review"){reviewReserves++;return reviewReserves<=1;} reserves++; return reserves<=2;}
   };
   const app=express();
   installRoutes(app,testConfig,fakeStore,async()=>{}, {refresh:async()=>{}},{secureCookies:false});
   app.post("/api/analyze-opportunity",(req,res)=>res.json({success:true}));
   app.post("/api/generate-proposal",(req,res)=>res.json({success:true}));
+  app.post("/api/readiness-review",(req,res)=>res.json({success:true}));
   const server=app.listen(0,"127.0.0.1");
   await new Promise(r=>server.once("listening",r));
   t.after(()=>new Promise(r=>server.close(r)));
@@ -160,20 +161,28 @@ test("seller-only synthetic test permits only entitled seller analysis and propo
   assert.equal((await post("/api/analyze-opportunity","https://attacker.test")).status,403);
   assert.equal((await post("/api/generate-proposal",config.origin,false)).status,401);
   assert.equal((await post("/api/generate-proposal","https://attacker.test")).status,403);
-  assert.equal((await post("/api/readiness-review")).status,503);
+  assert.equal((await post("/api/readiness-review",config.origin,false)).status,401);
+  assert.equal((await post("/api/readiness-review","https://attacker.test")).status,403);
   sessionAccount=accountId;
+  assert.equal((await post("/api/readiness-review")).status,503);
   assert.equal((await post("/api/generate-proposal")).status,503);
   assert.equal((await post("/api/analyze-opportunity")).status,503);
   sessionAccount=sellerAccountId;
   active=false;
   assert.equal((await post("/api/analyze-opportunity")).status,403);
   assert.equal((await post("/api/generate-proposal")).status,403);
+  assert.equal((await post("/api/readiness-review")).status,403);
   active=true;
   assert.equal(reserves,0);
+  assert.equal(reviewReserves,0);
   assert.equal((await post("/api/analyze-opportunity")).status,200);
   assert.equal((await post("/api/generate-proposal")).status,200);
   assert.equal((await post("/api/generate-proposal")).status,429);
   assert.equal(reserves,3);
+  assert.equal((await post("/api/readiness-review")).status,200);
+  assert.equal((await post("/api/readiness-review")).status,429);
+  assert.equal(reserves,3);
+  assert.equal(reviewReserves,2);
 });
 test("synthetic test configuration requires explicit model and cannot coexist with general AI",()=>{
   const env={MARKETPLACE_ENABLED:"true",MARKETPLACE_PUBLIC_ORIGIN:"https://bidpilot.test",MARKETPLACE_DATABASE_URL:"test",AWS_MARKETPLACE_PRODUCT_CODE:productCode,AWS_MARKETPLACE_PRODUCT_ID:productId,AWS_MARKETPLACE_SELLER_ACCOUNT_ID:sellerAccountId,AWS_MARKETPLACE_QUEUE_URL:"https://sqs.us-east-1.amazonaws.com/"+sellerAccountId+"/test",MARKETPLACE_AI_TEST_MODE:"true"};

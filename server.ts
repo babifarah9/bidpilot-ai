@@ -8,6 +8,7 @@ import { isDocumentReady } from "./src/utils/documentProcessing";
 import { isSyntheticTestPackage, syntheticTestInput } from "./src/utils/syntheticAiTest";
 import { AnalysisFailure } from "./server/syntheticAnalysis";
 import { isSyntheticProposalRequest } from "./server/syntheticProposal";
+import { reviewSyntheticDraft } from "./server/syntheticReadiness";
 import { analyzeOpportunityPackage, generateFullProposalDraft, runProposalReadinessReview } from "./server/geminiService";
 
 async function startServer() {
@@ -144,6 +145,12 @@ async function startServer() {
       const { analysis, proposal, companyProfile } = req.body;
       if (!analysis || !proposal || !companyProfile) {
         return res.status(400).json({ error: "Missing required parameters for readiness review" });
+      }
+
+      if (marketplaceEnabled && process.env.MARKETPLACE_AI_TEST_MODE === "true") {
+        const review = reviewSyntheticDraft(req.body);
+        if (!review) return res.status(422).json({success: false,error:"Seller test accepts only the TEST-2027-001 synthetic proposal."});
+        return res.json({success:true,readinessReview:review});
       }
 
       const review = await runProposalReadinessReview(

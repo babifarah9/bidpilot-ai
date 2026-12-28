@@ -672,33 +672,36 @@ Return JSON adhering strictly to the schema.
             "complianceScore",
             "completenessScore",
             "technicalStrengthScore",
-            "evidenceScore",
-            "keyRecommendations"
+            "evidenceScore", "clarityScore", "differentiationScore", "riskScore", "submissionReadinessScore",
+            "unansweredRequirements", "unsupportedClaims", "missingDocuments", "missingPricingInputs", "incompleteSections", "disqualificationIssues", "keyRecommendations"
           ]
         }
       }
     });
 
     const text = response.text || "{}";
-    const rawData = safeParseJson<any>(text, {});
+    const rawData = JSON.parse(text);
+    const scoreKeys = ['overallScore','complianceScore','completenessScore','technicalStrengthScore','evidenceScore','clarityScore','differentiationScore','riskScore','submissionReadinessScore'];
+    if (!rawData || !scoreKeys.every(key => typeof rawData[key] === 'number' && Number.isFinite(rawData[key]) && rawData[key] >= 0 && rawData[key] <= 100)) throw new Error('Invalid or incomplete readiness scores');
+    if (!['unansweredRequirements','unsupportedClaims','missingDocuments','missingPricingInputs','incompleteSections','disqualificationIssues','keyRecommendations'].every(key=>Array.isArray(rawData[key]) && rawData[key].every((value: unknown)=>typeof value==='string'))) throw new Error('Incomplete readiness findings');
 
     return {
-      overallScore: rawData.overallScore || 90,
-      complianceScore: rawData.complianceScore || 92,
-      completenessScore: rawData.completenessScore || 88,
-      technicalStrengthScore: rawData.technicalStrengthScore || 90,
-      evidenceScore: rawData.evidenceScore || 92,
-      clarityScore: rawData.clarityScore || 94,
-      differentiationScore: rawData.differentiationScore || 90,
-      riskScore: rawData.riskScore || 85,
-      submissionReadinessScore: rawData.submissionReadinessScore || 88,
-      unansweredRequirements: rawData.unansweredRequirements || [],
-      unsupportedClaims: rawData.unsupportedClaims || [],
-      missingDocuments: rawData.missingDocuments || [],
-      missingPricingInputs: rawData.missingPricingInputs || [],
-      incompleteSections: rawData.incompleteSections || [],
-      disqualificationIssues: rawData.disqualificationIssues || [],
-      keyRecommendations: rawData.keyRecommendations || ["Review all sections before final submission."]
+      overallScore: rawData.overallScore,
+      complianceScore: rawData.complianceScore,
+      completenessScore: rawData.completenessScore,
+      technicalStrengthScore: rawData.technicalStrengthScore,
+      evidenceScore: rawData.evidenceScore,
+      clarityScore: rawData.clarityScore,
+      differentiationScore: rawData.differentiationScore,
+      riskScore: rawData.riskScore,
+      submissionReadinessScore: rawData.submissionReadinessScore,
+      unansweredRequirements: rawData.unansweredRequirements,
+      unsupportedClaims: rawData.unsupportedClaims,
+      missingDocuments: rawData.missingDocuments,
+      missingPricingInputs: rawData.missingPricingInputs,
+      incompleteSections: rawData.incompleteSections,
+      disqualificationIssues: rawData.disqualificationIssues,
+      keyRecommendations: rawData.keyRecommendations
     };
   } catch (error) {
     console.error("Gemini proposal readiness review error:", process.env.MARKETPLACE_ENABLED === "true" ? "Request failed" : error);

@@ -4,6 +4,7 @@ import { TrendingUp, CheckCircle2, AlertTriangle, Sparkles, ArrowRight, Award, S
 
 type Props = {
   analysis?: OpportunityAnalysis | null;
+  isDemo?: boolean;
   onProceedToProposal?: () => void;
   isAnalyzing?: boolean;
   error?: string | null;
@@ -11,6 +12,7 @@ type Props = {
 
 export const BidDecisionView: React.FC<Props> = ({
   analysis,
+  isDemo,
   onProceedToProposal,
   isAnalyzing,
   error
@@ -150,16 +152,16 @@ export const BidDecisionView: React.FC<Props> = ({
 
         <div className="text-center md:text-right shrink-0">
           <div className={`px-4 py-2 rounded-xl font-black text-sm uppercase tracking-wider ${
-            (analysis.bidRecommendation || 'GO') === 'GO' ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950'
+            analysis.bidRecommendation === 'GO' ? 'bg-emerald-500 text-slate-950' : 'bg-amber-400 text-slate-950'
           }`}>
-            {analysis.bidRecommendation || 'GO'} RECOMMENDATION
+            {analysis.bidRecommendation || 'NOT EVALUATED'} {isDemo ? '— HISTORICAL DEMO' : 'RECOMMENDATION'}
           </div>
         </div>
       </div>
 
       {/* 5-Factor Score Meters */}
       <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-6">
-        <h2 className="text-lg font-bold text-slate-900">5-Factor Deterministic Fit Formula</h2>
+        <h2 className="text-lg font-bold text-slate-900">{isDemo ? 'Preloaded Demo Fit Score Breakdown' : '5-Factor Deterministic Fit Formula'}</h2>
 
         <div className="space-y-6">
           {components.map((c, idx) => (

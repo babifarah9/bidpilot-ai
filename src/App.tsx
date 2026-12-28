@@ -150,7 +150,7 @@ export default function App() {
         setOpportunities((prev) =>
           prev.map((o) =>
             o.id === activeOpportunity.id
-              ? { ...o, proposalDraft: draft }
+              ? { ...o, proposalDraft: draft, readinessReview: undefined }
               : o
           )
         );
@@ -183,6 +183,7 @@ export default function App() {
         o.id === activeOpportunity.id
           ? {
               ...o,
+              readinessReview: undefined,
               proposalDraft: {
                 ...o.proposalDraft!,
                 sections: updatedSections,

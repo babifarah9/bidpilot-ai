@@ -207,9 +207,11 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
       if(req.method!=="GET" && req.headers.origin!==config.origin) return res.status(403).json({success:false,error:"Origin not allowed"});
       if(req.method==="POST") {
         const parse=req.path==="/parse-document";
-        const syntheticTest = config.aiTestMode && ["/analyze-opportunity", "/generate-proposal"].includes(req.path) && current.aws_account_id === config.sellerAccountId;
-        if(!parse && !config.aiEnabled && !syntheticTest) return res.status(503).json({success:false,error:"AI service not enabled for the current free plan"});
-        const allowed=await store.reserve(current.aws_account_id,parse?"parse":"ai",parse?config.accountParseLimit:config.accountAiLimit,parse?config.globalParseLimit:config.globalAiLimit);
+        const sellerTest = config.aiTestMode && current.aws_account_id === config.sellerAccountId;
+        const localReview = sellerTest && req.path === "/readiness-review";
+        const syntheticTest = sellerTest && ["/analyze-opportunity", "/generate-proposal"].includes(req.path);
+        if(!parse && !localReview && !config.aiEnabled && !syntheticTest) return res.status(503).json({success:false,error:"AI service not enabled for the current free plan"});
+        const allowed=await store.reserve(current.aws_account_id,localReview?"review":parse?"parse":"ai",localReview?10:parse?config.accountParseLimit:config.accountAiLimit,localReview?10:parse?config.globalParseLimit:config.globalAiLimit);
         if(!allowed) return res.status(429).json({success:false,error:"Free usage allowance reached. Try again tomorrow (UTC)."});
       }
       res.set("Cache-Control","no-store"); next();

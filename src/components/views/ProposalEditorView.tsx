@@ -78,13 +78,13 @@ export const ProposalEditorView: React.FC<Props> = ({
           </div>
           <h1 className="text-2xl font-bold text-slate-900">Solicitation-Aligned First-Draft Proposal</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Grounded strictly in source documents and corporate profile facts with zero invented credentials.
+            First draft for human review. Verify all assertions, source citations and missing evidence before submission.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
           <span className="px-3 py-1 bg-teal-100 text-teal-900 font-bold text-xs rounded-lg border border-teal-300">
-            {proposal.sections.length} Complete Sections
+            {proposal.sections.length} Draft Sections
           </span>
         </div>
       </div>
@@ -107,7 +107,7 @@ export const ProposalEditorView: React.FC<Props> = ({
           <div className="space-y-1">
             {proposal.sections.map((s, idx) => {
               const isActive = s.id === activeSectionId;
-              const hasInputRequired = s.content.includes('[USER INPUT REQUIRED]');
+              const hasInputRequired = /\[USER INPUT REQUIRED(?:\s*:|\])/i.test(s.content) || s.status === 'NEEDS INPUT';
 
               return (
                 <button

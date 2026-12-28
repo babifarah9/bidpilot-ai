@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { generateSyntheticProposal } from "./syntheticProposal";
 import { syntheticAnalysisSchema, syntheticAnalysisTask, validateSyntheticResponse, classifyAnalysisFailure } from "./syntheticAnalysis";
 import { REQUIREMENT_STATUSES, REQUIREMENT_CATEGORIES, normalizeStatus, normalizeCategory, calculateQualification } from "../src/utils/qualification";
 import { GoogleGenAI, Type } from "@google/genai";
@@ -475,6 +476,9 @@ export async function generateFullProposalDraft(
   companyProfile: CompanyProfile,
   additionalNotes?: string
 ): Promise<ProposalData> {
+  if (process.env.MARKETPLACE_ENABLED === "true" && process.env.MARKETPLACE_AI_TEST_MODE === "true") {
+    return generateSyntheticProposal(analysis.opportunityId, request => ai.models.generateContent(request));
+  }
   const prompt = `
 Generate a complete, comprehensive, professional first-draft proposal for:
 Solicitation: ${analysis.title} (${analysis.solicitationNumber})

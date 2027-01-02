@@ -26,9 +26,9 @@ function page(res,title,body,status=200) {
   <main><div class="brand">BidPilot AI <small>by Converture</small></div><h1>${esc(title)}</h1>${body}
   <p class="foot">Need help? Contact <a href="mailto:bfarah@converture.com">bfarah@converture.com</a> for account, product, or security support. <a href="/marketplace/privacy">Privacy &amp; data notice</a>.</p></main></html>`);
 }
-const notice = "<p class='status'>Free edition: usage is limited. Use only public or synthetic procurement information. Live AI uses an external generative AI service (Google Gemini). Under its free-tier terms, input and output can be used for service improvement and human review. Do not submit confidential, personal, export-controlled, or otherwise restricted data. For adult professional evaluation only.</p>";
+const notice = "<p class='status'>Free edition for adult professional evaluation only. Use the built-in fictional sample; do not submit real procurement documents or personal, confidential, classified, or export-controlled information to the workspace. The free sample uses illustrative local results, not live generative AI. Separately authorized technical tests use only fixed synthetic data. See the privacy and data notice below.</p>";
 const signInForm = msg => `${msg ? "<p>"+esc(msg)+"</p>" : ""}${notice}<form method="post" action="/marketplace/login"><label>Email address</label><input name="email" type="email" required maxlength="254" autocomplete="email"><label>Password</label><input name="password" type="password" required minlength="12" maxlength="128" autocomplete="current-password"><button>Sign in</button></form><p>New buyer? Start from the AWS Marketplace product listing.</p>`;
-const signUpForm = `${notice}<form method="post" action="/aws-marketplace/complete"><label>Email address</label><input name="email" type="email" required maxlength="254" autocomplete="email"><label>Choose a password</label><input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"><label class="check"><input type="checkbox" name="notice" value="yes" required> I have read the data notice and will only submit public or synthetic data.</label><button>Create account</button></form><p>Your account is activated only after AWS confirms the license.</p>`;
+const signUpForm = `${notice}<form method="post" action="/aws-marketplace/complete"><label>Email address</label><input name="email" type="email" required maxlength="254" autocomplete="email"><label>Choose a password</label><input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password"><label class="check"><input type="checkbox" name="notice" value="yes" required> I have read the data notice and will use only the fictional evaluation workflow.</label><button>Create account</button></form><p>Your account is activated only after AWS confirms the license.</p>`;
 const limit = (value, dflt, max) => {
   if (value === undefined || value === "") return dflt;
   const n = Number(value);
@@ -36,7 +36,18 @@ const limit = (value, dflt, max) => {
   return n;
 };
 export function configuration(env=process.env) {
-  if (env.MARKETPLACE_ENABLED !== "true") return null;
+  if (env.MARKETPLACE_ENABLED !== "true") {
+    // The Marketplace service must never fall back to the standalone, ungated
+    // demo because its boolean flag was removed, misspelled or set to false.
+    // Render supplies these documented deployment identifiers independently.
+    const marketplaceDeployment = env.MARKETPLACE_REQUIRED === "true" ||
+      env.RENDER_EXTERNAL_URL === "https://bidpilot-ai.onrender.com" ||
+      env.RENDER_EXTERNAL_HOSTNAME === "bidpilot-ai.onrender.com" ||
+      (env.RENDER === "true" && env.RENDER_SERVICE_NAME === "bidpilot-ai") ||
+      Boolean(env.MARKETPLACE_DATABASE_URL && env.AWS_MARKETPLACE_PRODUCT_CODE);
+    if (marketplaceDeployment) throw new Error("Marketplace authentication is required for this deployment");
+    return null; // Local development and unrelated standalone demos.
+  }
   const origin = env.MARKETPLACE_PUBLIC_ORIGIN;
   if (!origin || new URL(origin).origin !== origin || !origin.startsWith("https://")) throw new Error("MARKETPLACE_PUBLIC_ORIGIN must be an exact HTTPS origin");
   if (!env.MARKETPLACE_DATABASE_URL || !env.AWS_MARKETPLACE_PRODUCT_CODE || !env.AWS_MARKETPLACE_PRODUCT_ID ||
@@ -114,7 +125,9 @@ function requestLimiter(windowMs, perKey, global) {
 // This does not grant a license, and must only be used after session and
 // active-license checks. The operator verifies invitees are adult professional
 // evaluators in supported US/Canada locations before adding their AWS account.
-const localSampleAccess = (config,buyer) => Boolean(config.freeSampleEnabled && config.aiTestMode && !config.aiEnabled && buyer?.active && buyer.aws_account_id !== config.sellerAccountId);
+// In release sample mode even the seller follows the exact same local path.
+// This enables an end-to-end self-subscription test without any Gemini calls.
+const localSampleAccess = (config,buyer) => Boolean(config.freeSampleEnabled && config.aiTestMode && !config.aiEnabled && buyer?.active);
 const syntheticAccess = (config,buyer) => Boolean(config.aiTestMode && buyer?.active && !localSampleAccess(config,buyer) &&
   (buyer.aws_account_id === config.sellerAccountId || config.aiTestBuyerAccounts?.includes(buyer.aws_account_id)));
 const externalPreview = (config,buyer) => Boolean(config.aiTestMode && buyer &&
@@ -222,7 +235,7 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
     void notify().catch(()=>console.warn("Marketplace notification deferred"));
     return res.redirect(303,"/marketplace/account?created=1");
   }));
-  app.get("/marketplace/privacy",(req,res)=>page(res,"Privacy and data notice",'<p>This free edition is for fictional professional evaluation, not production procurement. Do not enter confidential, personal, export-controlled or other restricted information into the workspace.</p><p>Account registration stores your email, password hash, AWS account and license identifiers, event status, session and registration token hashes, and usage counters. Payment information is handled by AWS, not this app. The free workspace is temporary; keep any exported fictional work locally.</p><p>Service providers include AWS Marketplace and SQS, Render hosting, and Neon PostgreSQL. When account email is enabled, Resend receives the recipient email address and a fixed transactional confirmation, not procurement data. Approved live synthetic tests send only the fixed fictional RFP and profile to Google Gemini; the local sample uses no external AI. Gemini free-tier processing may be used for service improvement and human review.</p><p>To request account access, correction, deletion, or report a security issue, email <a href="mailto:bfarah@converture.com">bfarah@converture.com</a>. Do not send passwords, tokens, or confidential procurement material. Account records are used to provide access, send account confirmations when enabled, and operate and secure the service; they are not used for advertising. Sessions expire after eight hours, registration tickets after 15 minutes (removed during housekeeping), and anti-abuse counters are removed after seven days. Necessary account data is kept while subscribed; verified deletion or data no longer needed is addressed within 30 days under the EULA, subject to its security and legal exceptions. Security logs are kept at least one year and contain pseudonymous identifiers rather than email, credentials or work content when protected logging is enabled. Residual backup copies must rotate out within 90 days under the EULA, subject to mandatory retention. Account deletion does not cancel an AWS subscription. Exported files remain your responsibility.</p>'));
+  app.get("/marketplace/privacy",(req,res)=>page(res,"Privacy and data notice",'<p>This free edition is for fictional professional evaluation, not production procurement. Do not enter confidential, personal, export-controlled or other restricted information into the workspace.</p><p>Account registration stores your email, password hash, AWS account and license identifiers, event status, session and registration token hashes, and usage counters. Payment information is handled by AWS, not this app. The free workspace is temporary; keep any exported fictional work locally.</p><p>Service providers include AWS Marketplace and SQS, Render hosting, and Neon PostgreSQL. Providers may process data in other countries, including the United States. When account email is enabled, Resend receives the recipient email address, fixed transactional confirmation and delivery metadata, not procurement data, passwords or AWS license identifiers. Resend stores email data in the United States, indicates 30-day retention for sent emails and associated delivery logs, and describes a seven-day backup cycle. Earlier provider erasure requests can be coordinated through Converture support where applicable. See <a href="https://resend.com/security/gdpr/">Resend privacy information</a>. The standard free evaluation uses no external AI. Separately authorized live technical tests transmit only the fixed fictional RFP and profile to Google Gemini; its free-tier processing may be used for service improvement and human review.</p><p>To request account access, correction, deletion, or report a security issue, email <a href="mailto:bfarah@converture.com">bfarah@converture.com</a>. Do not send passwords, tokens, or confidential procurement material. Account records are used to provide access, send account confirmations when enabled, and operate and secure the service; they are not used for advertising. Sessions expire after eight hours, registration tickets after 15 minutes (removed during housekeeping), and anti-abuse counters are removed after seven days. Necessary account data is kept while subscribed; verified deletion or data no longer needed is addressed within 30 days under the EULA, subject to its security and legal exceptions. Security logs are kept at least one year and contain pseudonymous identifiers rather than email, credentials or work content when protected logging is enabled. Residual backup copies must rotate out within 90 days under the EULA, subject to mandatory retention. Account deletion does not cancel an AWS subscription. Exported files remain your responsibility.</p>'));
   app.get("/marketplace/login",(req,res)=>page(res,"Sign in",signInForm()));
   app.post("/marketplace/login",limitLogin,sameOrigin,form,safe(async(req,res)=>{
     const email=emailAddress(req.body?.email);
@@ -271,7 +284,7 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
     const allowed=syntheticAccess(config,buyer);
     return res.set("Cache-Control","no-store").json({enabled:true,signedIn:Boolean(buyer),aiTestMode:allowed,
       evaluationMode:Boolean(config.aiTestMode),localSampleMode:localSampleAccess(config,buyer),
-      ...(localSampleAccess(config,buyer) ? {sampleAccountLimit:config.sampleAccountLimit,sampleGlobalLimit:config.sampleGlobalLimit} : {}),sampleOnly:externalPreview(config,buyer),
+      ...(localSampleAccess(config,buyer) ? {sampleAccountLimit:config.sampleAccountLimit,sampleGlobalLimit:config.sampleGlobalLimit} : {}),sampleOnly:Boolean(config.freeSampleEnabled || externalPreview(config,buyer)),
       ...(allowed ? {aiAccountLimit:syntheticQuota(config,buyer).account,aiGlobalLimit:syntheticQuota(config,buyer).global} : {})});
   }));
   app.use("/api",async(req,res,next)=>{
@@ -285,7 +298,7 @@ export function installRoutes(app, config, store, resolve, sync, {secureCookies=
       if(req.method!=="GET" && req.headers.origin!==config.origin) {await auditDenial("ORIGIN_REJECTED",current.aws_account_id);return res.status(403).json({success:false,error:"Origin not allowed"});}
       if(req.method==="POST") {
         const parse=req.path==="/parse-document";
-        if(parse && externalPreview(config,current)) return res.status(403).json({success:false,error:"Custom uploads are disabled during limited buyer evaluation. Use the built-in fictional package."});
+        if(parse && (localSampleAccess(config,current) || externalPreview(config,current))) return res.status(403).json({success:false,error:"Custom uploads are disabled during limited buyer evaluation. Use the built-in fictional package."});
         const approvedTest = syntheticAccess(config,current);
         const freeSample = localSampleAccess(config,current) && ["/analyze-opportunity","/generate-proposal","/readiness-review"].includes(req.path);
         const localReview = approvedTest && req.path === "/readiness-review";

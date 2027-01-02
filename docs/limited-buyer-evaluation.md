@@ -67,11 +67,11 @@ Official references:
 
 Keep `MARKETPLACE_AI_ENABLED=false` and `MARKETPLACE_AI_TEST_MODE=true`.
 Set `MARKETPLACE_FREE_SAMPLE_ENABLED=true` only after the change is reviewed and deployed for Limited testing.
-All active non-seller license holders then access the built-in TEST-2027-001 assessment, fixed five-section proposal template, and local readiness checklist.
+All active license holders, including the seller, then access the built-in TEST-2027-001 assessment, fixed five-section proposal template, and local readiness checklist.
 This is a curated teaching example, not live AI inference or arbitrary-file parsing. No customer prompts or data reach Gemini.
-The seller's live synthetic smoke-test workflow remains separate. External invitations do not bypass the local mode when the flag is enabled.
+Seller self-subscription now exercises the same local path as external buyers. With the flag enabled, no account uses live Gemini or arbitrary uploads, including invited accounts. The previous seller-only technical test path remains available when the flag is disabled on a Limited test deployment.
 Sample actions use an independent 20/account and 100/shared daily UTC quota; no metered usage or overage is billed by the app.
-The existing authentication, current license checks, same-origin checks and separate quota apply; revocation blocks the API.
+The existing authentication, current license checks, same-origin checks and separate quota apply; revocation blocks the API. Set MARKETPLACE_REQUIRED=true in the Marketplace service as an explicit safeguard. The known BidPilot Marketplace Render service and populated integration credentials also prevent ungated startup even when MARKETPLACE_ENABLED is false or missing.
 Export files indicate fictional data, local sample and no submission.
 
 The privacy notice at /marketplace/privacy is accessible before registration. Account/privacy/security support: bfarah@converture.com.

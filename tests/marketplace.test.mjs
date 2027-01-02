@@ -21,6 +21,23 @@ test("Marketplace remains disabled unless explicitly enabled; missing config fai
   assert.equal(configuration({}),null);
   assert.throws(()=>configuration({MARKETPLACE_ENABLED:"true"}));
 });
+test("Marketplace deployment refuses disabled or malformed authentication without breaking other demos",async()=>{
+  const signals = [
+    {MARKETPLACE_REQUIRED:"true"},
+    {RENDER_EXTERNAL_URL:"https://bidpilot-ai.onrender.com"},
+    {RENDER_EXTERNAL_HOSTNAME:"bidpilot-ai.onrender.com"},
+    {RENDER:"true",RENDER_SERVICE_NAME:"bidpilot-ai"},
+    {MARKETPLACE_DATABASE_URL:"test",AWS_MARKETPLACE_PRODUCT_CODE:productCode}
+  ];
+  for(const signal of signals){
+    assert.throws(()=>configuration(signal),/authentication is required/);
+    for(const flag of ["false","TRUE"," true ",""]) {
+      assert.throws(()=>configuration({...signal,MARKETPLACE_ENABLED:flag}),/authentication is required/);
+    }
+  }
+  assert.equal(configuration({RENDER:"true",RENDER_SERVICE_NAME:"bidpilot-voice-demo",RENDER_EXTERNAL_URL:"https://bidpilot-voice-demo.onrender.com",MARKETPLACE_ENABLED:"false"}),null);
+});
+
 test("ResolveCustomer validates product, account, and license; no legacy identifier",()=>{
   const data={CustomerAWSAccountId:accountId,LicenseArn:licenseArn,ProductCode:productCode};
   assert.deepEqual(resolvedBuyer(data,productCode),{accountId,licenseArn,productCode});
@@ -250,7 +267,7 @@ test("invited external test buyer is isolated, licensed, capped, and cannot uplo
   assert.equal(reservations.at(-1).category,"review");
 });
 
-test("opt-in fixed sample routes external licensed buyers to separate local quotas even if invited",async t=>{
+test("opt-in fixed sample routes all licensed buyers including the seller to local quotas even if invited",async t=>{
   const enabled={...config,aiEnabled:false,aiTestMode:true,freeSampleEnabled:true,aiTestBuyerAccounts:[accountId],
     sampleAccountLimit:20,sampleGlobalLimit:100};
   let currentAccount=accountId,active=true,attempts=[],synced=true;
@@ -277,11 +294,22 @@ test("opt-in fixed sample routes external licensed buyers to separate local quot
   }
   assert.deepEqual(attempts[0],{account:accountId,category:"sample",perAccount:20,global:100});
   currentAccount=sellerAccountId;
-  assert.equal((await session()).localSampleMode,false);
-  assert.equal((await session()).aiTestMode,true);
-  const seller=await post("generate-proposal"); assert.equal(seller.status,200); assert.deepEqual(await seller.json(),{local:false});
-  assert.equal(attempts.at(-1).category,"ai");
+  const sellerSession=await session();
+  assert.equal(sellerSession.localSampleMode,true);
+  assert.equal(sellerSession.aiTestMode,false);
+  assert.equal(sellerSession.sampleOnly,true);
+  assert.equal((await post("parse-document")).status,403);
+  assert.equal((await post("unknown-ai")).status,503);
+  const seller=await post("generate-proposal"); assert.equal(seller.status,200); assert.deepEqual(await seller.json(),{local:true});
+  assert.deepEqual(attempts.at(-1),{account:sellerAccountId,category:"sample",perAccount:20,global:100});
   currentAccount=accountId;
   assert.equal((await post("generate-proposal")).status,429);
-  const privacy=await fetch(base+"/marketplace/privacy"); assert.equal(privacy.status,200); assert.match(await privacy.text(),/Privacy and data notice/);
+  const privacy=await fetch(base+"/marketplace/privacy"); assert.equal(privacy.status,200);
+  const disclosure=await privacy.text();
+  assert.match(disclosure,/Privacy and data notice/);
+  assert.match(disclosure,/30-day retention/);
+  assert.match(disclosure,/seven-day backup cycle/);
+  assert.match(disclosure,/standard free evaluation uses no external AI/);
+  const login=await fetch(base+"/marketplace/login");
+  assert.match(await login.text(),/built-in fictional sample/);
 });

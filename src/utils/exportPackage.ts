@@ -7,7 +7,7 @@ export type { Block } from './exportLayout';
 const text=(value:unknown,fallback='Not provided')=>typeof value==='string' && value.trim()?value:fallback;
 const paragraph=(value:unknown):Block=>({kind:'paragraph',text:text(value)});
 const heading=(value:string):Block=>({kind:'heading',text:value});
-const dataNotice=(o:Opportunity)=>o.isDemo||o.solicitationNumber==='TEST-2027-001'
+const dataNotice=(o:Opportunity)=>o.analysis?.analysisMode==="LOCAL_SAMPLE" ? "FICTIONAL TEST DATA — LOCAL SAMPLE TEMPLATE — NO EXTERNAL AI — NOT FOR SUBMISSION" : o.isDemo||o.solicitationNumber==='TEST-2027-001'
   ? 'FICTIONAL TEST DATA — DRAFT — NOT FOR SUBMISSION'
   : 'DRAFT — NOT FOR SUBMISSION — HUMAN VALIDATION REQUIRED';
 export const exportStem=(o:Opportunity)=>'BidPilot_'+(o.solicitationNumber||'Opportunity').replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,80);

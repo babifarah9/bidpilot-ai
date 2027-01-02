@@ -18,6 +18,9 @@ type Props = {
   onTryDemoClick: () => void;
   onOpenAboutTech: () => void;
   onCompanyProfileClick: () => void;
+  evaluationMode?: boolean;
+  liveEvaluation?: boolean;
+  localSampleMode?: boolean;
 };
 
 export const LandingView: React.FC<Props> = ({
@@ -25,6 +28,7 @@ export const LandingView: React.FC<Props> = ({
   onTryDemoClick,
   onOpenAboutTech,
   onCompanyProfileClick,
+  evaluationMode = false, liveEvaluation = false, localSampleMode = false,
 }) => {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -37,7 +41,7 @@ export const LandingView: React.FC<Props> = ({
           {/* Badge */}
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-teal-500/10 border border-teal-500/30 text-teal-300 text-xs font-semibold mb-8 backdrop-blur-md">
             <Sparkles className="w-3.5 h-3.5 text-teal-400" />
-            <span>AI-Powered Government & Enterprise Proposal Platform</span>
+            <span>{localSampleMode ? "Fictional Procurement Evaluation" : "AI-Powered Government & Enterprise Proposal Platform"}</span>
           </div>
 
           {/* Main Headline */}
@@ -47,7 +51,7 @@ export const LandingView: React.FC<Props> = ({
 
           {/* Subheadline */}
           <p className="mt-6 text-lg sm:text-xl text-slate-300 max-w-3xl mx-auto font-normal leading-relaxed">
-            BidPilot AI analyzes complete RFP, RFQ, grant and tender packages, identifies compliance gaps, and generates a solicitation-aligned proposal draft using Gemini.
+            {localSampleMode ? "Run a fixed fictional assessment, proposal template and readiness checklist, without external AI or custom uploads." : evaluationMode ? "Explore the fictional procurement workflow, view qualification and compliance results, and export a draft. Approved evaluators can run live Gemini analysis and drafting on the fixed synthetic RFP." : "BidPilot AI analyzes procurement packages, identifies compliance gaps, and assists with solicitation-aligned proposal drafts using Gemini."}
           </p>
 
           {/* CTA Group */}
@@ -56,7 +60,7 @@ export const LandingView: React.FC<Props> = ({
               onClick={onAnalyzeClick}
               className="w-full sm:w-auto px-8 py-4 bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-base rounded-xl transition shadow-xl shadow-teal-500/20 flex items-center justify-center gap-2 group cursor-pointer"
             >
-              <span>Analyze an Opportunity</span>
+              <span>{evaluationMode ? localSampleMode ? "Run Interactive Sample" : liveEvaluation ? "Run Live Synthetic Evaluation" : "Explore Evaluation Workspace" : "Analyze an Opportunity"}</span>
               <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition" />
             </button>
 
@@ -72,7 +76,7 @@ export const LandingView: React.FC<Props> = ({
           {/* Core Value Proposition Banner */}
           <div className="mt-12 inline-block bg-slate-800/50 backdrop-blur-md border border-slate-700/60 rounded-xl px-6 py-3 text-xs sm:text-sm text-slate-300">
             <span className="font-semibold text-teal-400 uppercase tracking-wider mr-2">Core Value Proposition:</span>
-            “Know whether to bid, what you need, and generate your first proposal draft in minutes.”
+            {localSampleMode ? "Explore a fictional bid decision and draft template with evidence gaps." : "Know whether to bid, what you need, and generate your first proposal draft in minutes."}
           </div>
         </div>
       </section>
@@ -84,7 +88,7 @@ export const LandingView: React.FC<Props> = ({
             End-to-End Procurement Qualification & Proposal Intelligence
           </h2>
           <p className="mt-3 text-slate-600">
-            Designed for government contractors, small business prime offerors, consultants, and enterprise capture teams.
+            {localSampleMode ? "Fixed fictional examples for evaluating the workflow; not for real bids." : "Designed for government contractors, small business prime offerors, consultants, and enterprise capture teams."}
           </p>
         </div>
 
@@ -94,16 +98,16 @@ export const LandingView: React.FC<Props> = ({
             <div className="w-12 h-12 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center mb-6">
               <Files className="w-6 h-6" />
             </div>
-            <h3 className="text-xl font-bold text-slate-900 mb-2">Multi-Document Analysis</h3>
+            <h3 className="text-xl font-bold text-slate-900 mb-2">{localSampleMode ? "Fictional Document Review" : "Multi-Document Analysis"}</h3>
             <p className="text-slate-600 text-sm leading-relaxed mb-4">
-              Upload complete opportunity packages including RFPs, SOWs, Excel pricing schedules, and amendments (.pdf, .docx, .xlsx, .xls, .csv).
+              {localSampleMode ? "Inspect the preloaded fictional packages. The interactive sample uses one fixed fictional RFP and does not extract new documents." : evaluationMode ? "Inspect fictional RFPs, SOWs, pricing schedules and amendments in the preloaded walkthrough. Live evaluation uses the fixed synthetic RFP." : "Upload complete opportunity packages including RFPs, SOWs, Excel pricing schedules, and amendments (.pdf, .docx, .xlsx, .xls, .csv)."}
             </p>
             <ul className="text-xs text-slate-500 space-y-1.5 font-medium">
               <li className="flex items-center gap-2">
                 <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" /> Preserves page & cell citations
               </li>
               <li className="flex items-center gap-2">
-                <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" /> Up to 20 files per opportunity
+                <CheckCircle2 className="w-3.5 h-3.5 text-teal-600" /> {evaluationMode ? "Fixed fictional packages" : "Up to 20 files per opportunity"}
               </li>
             </ul>
           </div>
@@ -115,7 +119,7 @@ export const LandingView: React.FC<Props> = ({
             </div>
             <h3 className="text-xl font-bold text-slate-900 mb-2">Amendment & Precedence Engine</h3>
             <p className="text-slate-600 text-sm leading-relaxed mb-4">
-              Detects addenda, Q&As, and amendments. Automatically applies precedence logic so later official modifications override outdated solicitation language.
+              {evaluationMode ? "Inspect preloaded fictional amendment and precedence findings." : "Detects addenda, Q&As, and amendments. Automatically applies precedence logic so later official modifications override outdated solicitation language."}
             </p>
             <ul className="text-xs text-slate-500 space-y-1.5 font-medium">
               <li className="flex items-center gap-2">
@@ -134,7 +138,7 @@ export const LandingView: React.FC<Props> = ({
             </div>
             <h3 className="text-xl font-bold text-slate-900 mb-2">Grounded Proposal Draft & Review</h3>
             <p className="text-slate-600 text-sm leading-relaxed mb-4">
-              Generates a full solicitation-aligned proposal draft grounded strictly in source documents and your company profile with zero invented credentials.
+              {localSampleMode ? "Generate a fixed draft template with citations and missing-evidence markers; run a local checklist." : "Drafts against source documents and company evidence. Missing information is flagged; citations, statements and credentials require human verification."}
             </p>
             <ul className="text-xs text-slate-500 space-y-1.5 font-medium">
               <li className="flex items-center gap-2">
@@ -178,13 +182,13 @@ export const LandingView: React.FC<Props> = ({
             <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/80">
               <span className="text-xs font-bold text-teal-400">Steps 1–3</span>
               <h4 className="font-semibold text-white mt-1">Profile & Package Upload</h4>
-              <p className="text-xs text-slate-400 mt-1">Enter company capabilities and upload multi-file RFPs, SOWs, and pricing workbooks.</p>
+              <p className="text-xs text-slate-400 mt-1">{evaluationMode ? "Use the fixed fictional profile and package." : "Enter company capabilities and upload multi-file RFPs, SOWs, and pricing workbooks."}</p>
             </div>
 
             <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/80">
               <span className="text-xs font-bold text-teal-400">Steps 4–7</span>
-              <h4 className="font-semibold text-white mt-1">AI Classification & Fit Score</h4>
-              <p className="text-xs text-slate-400 mt-1">Gemini extracts requirements, checks profile alignment, and calculates weighted 0-100 Fit Score.</p>
+              <h4 className="font-semibold text-white mt-1">{localSampleMode ? "Local Assessment & Fit Score" : "AI Classification & Fit Score"}</h4>
+              <p className="text-xs text-slate-400 mt-1">{localSampleMode ? "Curated requirements and fixed fictional evidence determine a weighted 0-100 Fit Score." : "Gemini extracts requirements, checks profile alignment, and calculates weighted 0-100 Fit Score."}</p>
             </div>
 
             <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/80">
@@ -196,7 +200,7 @@ export const LandingView: React.FC<Props> = ({
             <div className="bg-slate-800/60 p-4 rounded-xl border border-slate-700/80">
               <span className="text-xs font-bold text-teal-400">Steps 11–14</span>
               <h4 className="font-semibold text-white mt-1">Proposal & Readiness Review</h4>
-              <p className="text-xs text-slate-400 mt-1">Generate full 30+ section draft, refine sections, run readiness review, and export PDF/DOCX.</p>
+              <p className="text-xs text-slate-400 mt-1">{evaluationMode ? "Explore proposal sections, run the synthetic readiness checklist where enabled, and export PDF/DOCX." : "Generate a solicitation-aligned draft, refine sections, run readiness review, and export PDF/DOCX."}</p>
             </div>
           </div>
         </div>

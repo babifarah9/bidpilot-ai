@@ -237,6 +237,7 @@ export type FitScoreBreakdown = {
 };
 
 export type OpportunityAnalysis = {
+  analysisMode?: 'LOCAL_SAMPLE';
   opportunityId: string;
   title: string;
   issuingOrganization: string;
@@ -298,6 +299,7 @@ export type RiskItem = {
 };
 
 export type ProposalData = {
+  generationMode?: 'LOCAL_SAMPLE';
   id: string;
   opportunityId: string;
   createdDate: string;

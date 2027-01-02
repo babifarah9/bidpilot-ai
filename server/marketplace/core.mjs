@@ -32,6 +32,7 @@ export async function verifyPassword(password, stored) {
   const result = await scrypt(password, Buffer.from(salt, "hex"), 64);
   return Boolean(stored) && timingSafeEqual(Buffer.from(hash, "hex"), result);
 }
+import { createAuditWriter } from "./audit.mjs";
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS bp_mp_licenses (
   license_arn text PRIMARY KEY,
@@ -70,6 +71,15 @@ CREATE TABLE IF NOT EXISTS bp_mp_quota (
   used integer NOT NULL CHECK (used >= 0),
   PRIMARY KEY(day, scope, category)
 );
+CREATE TABLE IF NOT EXISTS bp_mp_notifications (
+  notification_id text PRIMARY KEY,
+  aws_account_id text NOT NULL REFERENCES bp_mp_buyers(aws_account_id) ON DELETE CASCADE,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','failed')),
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  next_attempt_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS bp_mp_notification_due ON bp_mp_notifications(status,next_attempt_at);
 CREATE TABLE IF NOT EXISTS bp_mp_sync (
   product_code text PRIMARY KEY,
   last_drained_at timestamptz NOT NULL
@@ -101,11 +111,13 @@ export function parseLicenseEvent(event, config) {
   }
   return { accountId, licenseArn, productCode: config.productCode, state: type === "License Updated - Manufacturer" ? "active" : "revoked", at: at.toISOString(), id: event.id };
 }
-export function createStore(db, productCode) {
+export function createStore(db, productCode,{auditKey=null,emailEnabled=false}={}) {
   const query = (sql, values = []) => db.query(sql, values);
+  const audit=auditKey ? createAuditWriter(db,auditKey) : async()=>{};
   return {
-    async ensureSchema() {
-      await db.query(SCHEMA);
+    audit,
+    async ensureSchema({migrate=true}={}) {
+      if(migrate) await db.query(SCHEMA);
       const legacy = await query("SELECT 1 FROM bp_mp_licenses WHERE license_arn !~ '^arn:aws(-[a-z0-9-]+)?:license-manager::[0-9]{12}:license:l-[A-Za-z0-9-]+$' LIMIT 1");
       if (legacy.rows.length) throw new Error("Legacy Marketplace license identities require reconciliation before activation");
     },
@@ -127,9 +139,14 @@ export function createStore(db, productCode) {
         DELETE FROM bp_mp_registration WHERE ticket_hash=$1 AND expires_at>now()
         RETURNING aws_account_id
       )
-      INSERT INTO bp_mp_buyers (aws_account_id,email,password_hash)
-      SELECT aws_account_id,$2,$3 FROM claimed
-      ON CONFLICT DO NOTHING RETURNING aws_account_id,email`, [ticketHash,email,passwordHash]);
+      ,created AS (
+        INSERT INTO bp_mp_buyers (aws_account_id,email,password_hash)
+        SELECT aws_account_id,$2,$3 FROM claimed
+        ON CONFLICT DO NOTHING RETURNING aws_account_id,email
+      ),queued AS (
+        INSERT INTO bp_mp_notifications(notification_id,aws_account_id)
+        SELECT $4,aws_account_id FROM created WHERE $5::boolean RETURNING notification_id
+      ) SELECT created.aws_account_id,created.email FROM created LEFT JOIN queued ON true`, [ticketHash,email,passwordHash,digest(token()),emailEnabled]);
       return result.rows[0] || null;
     },
     async findBuyer(email) {
@@ -147,6 +164,7 @@ export function createStore(db, productCode) {
     },
     async endSession(sessionHash) { await query("DELETE FROM bp_mp_sessions WHERE session_hash=$1", [sessionHash]); },
     async applyEvent(event) {
+      await audit(event.state==="active"?"LICENSE_ACTIVE_RECEIVED":"LICENSE_REVOKED_RECEIVED",event.accountId);
       const result = await query(`INSERT INTO bp_mp_licenses (license_arn,aws_account_id,product_code,state,event_at,event_id)
         VALUES ($1,$2,$3,$4,$5,$6)
         ON CONFLICT (license_arn) DO UPDATE SET state=EXCLUDED.state,event_at=EXCLUDED.event_at,event_id=EXCLUDED.event_id,updated_at=now()
@@ -181,7 +199,43 @@ export function createStore(db, productCode) {
       ) SELECT EXISTS(SELECT 1 FROM total) AS allowed`, [accountId,category,perAccount,global]);
       return result.rows[0].allowed;
     },
+    async claimNotification() {
+      const result=await query(`WITH candidate AS (
+        SELECT notification_id FROM bp_mp_notifications WHERE status='pending' AND attempts<5
+          AND next_attempt_at<=now() AND created_at>now()-interval '23 hours'
+        ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
+      ),claimed AS (
+        UPDATE bp_mp_notifications n SET attempts=n.attempts+1,next_attempt_at=now()+interval '5 minutes'
+        FROM candidate c WHERE n.notification_id=c.notification_id
+        RETURNING n.notification_id,n.aws_account_id,n.attempts
+      ) SELECT claimed.*, b.email FROM claimed JOIN bp_mp_buyers b USING(aws_account_id)`);
+      return result.rows[0]||null;
+    },
+    async finishNotification(job,status) {
+      if(!["accepted","pending","failed"].includes(status)) throw new Error("Invalid notification status");
+      await query("UPDATE bp_mp_notifications SET status=$3 WHERE notification_id=$1 AND attempts=$2 AND status='pending'",[job.notification_id,job.attempts,status]);
+    },
+    async notificationStatus(accountId) {
+      const result=await query("SELECT status FROM bp_mp_notifications WHERE aws_account_id=$1 ORDER BY created_at DESC LIMIT 1",[accountId]);
+      return result.rows[0]?.status||null;
+    },
+    async deleteVerifiedBuyer(accountId,passwordHash) {
+      // Authentication is checked by the caller and the original hash must still match.
+      // Leave minimal Marketplace license references to prevent stale events/replay;
+      // the operator retention job purges expired inactive references.
+      await audit("ACCOUNT_DELETE_REQUEST",accountId);
+      const result=await query(`WITH deleted AS (
+        DELETE FROM bp_mp_buyers WHERE aws_account_id=$1 AND password_hash=$2 RETURNING aws_account_id
+      ), tickets AS (
+        DELETE FROM bp_mp_registration WHERE aws_account_id IN (SELECT aws_account_id FROM deleted)
+      ) SELECT EXISTS(SELECT 1 FROM deleted) AS removed`,[accountId,passwordHash]);
+      // Quotas are retained for at most seven days for abuse prevention.
+      if(result.rows[0]?.removed) await audit("ACCOUNT_DELETED",accountId);
+      return result.rows[0]?.removed===true;
+    },
     async cleanup() {
+      await query("UPDATE bp_mp_notifications SET status='failed' WHERE status='pending' AND (created_at<=now()-interval '23 hours' OR (attempts>=5 AND next_attempt_at<=now()))");
+      await query("DELETE FROM bp_mp_notifications WHERE created_at<now()-interval '28 days'");
       await query("DELETE FROM bp_mp_sessions WHERE expires_at < now()");
       await query("DELETE FROM bp_mp_registration WHERE expires_at < now() - interval '1 day'");
       await query("DELETE FROM bp_mp_quota WHERE day < (now() AT TIME ZONE 'UTC')::date - 7");

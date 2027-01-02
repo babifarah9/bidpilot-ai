@@ -76,7 +76,7 @@ export const DashboardView: React.FC<Props> = ({
               </div>
 
               <span className="text-xs bg-slate-800 text-slate-300 px-3 py-1 rounded-full border border-slate-700">
-                Confidence: {analysis.confidenceScore}%
+                {analysis.analysisMode === "LOCAL_SAMPLE" ? "Fixed fictional sample" : `Confidence: ${analysis.confidenceScore}%`}
               </span>
 
               {analysis.amendments.length > 0 && (
@@ -173,7 +173,7 @@ export const DashboardView: React.FC<Props> = ({
         <div className="lg:col-span-2 bg-white rounded-2xl p-6 border border-slate-200 shadow-sm space-y-4">
           <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <TrendingUp className="w-5 h-5 text-teal-600" />
-            <span>AI Evidence Assessment</span>
+            <span>{analysis.analysisMode === "LOCAL_SAMPLE" ? "Local Sample Assessment" : "AI Evidence Assessment"}</span>
           </h3>
           <p className="text-sm text-slate-700 leading-relaxed bg-slate-50 p-4 rounded-xl border border-slate-200">
             {analysis.executiveAssessment}

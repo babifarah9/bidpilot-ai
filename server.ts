@@ -8,6 +8,7 @@ import { isDocumentReady } from "./src/utils/documentProcessing";
 import { isSyntheticTestPackage, syntheticTestInput } from "./src/utils/syntheticAiTest";
 import { AnalysisFailure } from "./server/syntheticAnalysis";
 import { isSyntheticProposalRequest } from "./server/syntheticProposal";
+import { analyzeLocalSample, generateLocalSampleProposal } from "./server/localSample";
 import { reviewSyntheticDraft } from "./server/syntheticReadiness";
 import { analyzeOpportunityPackage, generateFullProposalDraft, runProposalReadinessReview } from "./server/geminiService";
 
@@ -80,13 +81,13 @@ async function startServer() {
 
       if (isSyntheticTest) {
         if (!isSyntheticTestPackage(documents)) {
-          return res.status(422).json({ success: false, error: "Seller test mode accepts only the original synthetic TEST-2027-001 PDF." });
+          return res.status(422).json({ success: false, error: "Limited evaluation accepts only the original synthetic TEST-2027-001 PDF." });
         }
         // Reconstruct every outbound field from fixed, trusted test data.
         // Never forward any client-supplied title, profile, metadata or text in test mode.
         ({ title, solicitationNumber, documents, companyProfile } = syntheticTestInput());
       }
-      const analysisResult = await analyzeOpportunityPackage(
+      const analysisResult = res.locals.freeSample ? analyzeLocalSample() : await analyzeOpportunityPackage(
         title || "Uploaded Opportunity Package",
         solicitationNumber || "Not provided",
         documents,
@@ -118,9 +119,9 @@ async function startServer() {
       }
 
       if (marketplaceEnabled && process.env.MARKETPLACE_AI_TEST_MODE === "true" && !isSyntheticProposalRequest(req.body)) {
-        return res.status(422).json({ success: false, error: "Seller test mode accepts only the analyzed TEST-2027-001 synthetic RFP and no additional instructions." });
+        return res.status(422).json({ success: false, error: "Limited evaluation accepts only the analyzed TEST-2027-001 synthetic RFP and no additional instructions." });
       }
-      const proposalDraft = await generateFullProposalDraft(
+      const proposalDraft = res.locals.freeSample ? generateLocalSampleProposal(analysis.opportunityId) : await generateFullProposalDraft(
         analysis,
         companyProfile,
         additionalNotes
@@ -149,7 +150,7 @@ async function startServer() {
 
       if (marketplaceEnabled && process.env.MARKETPLACE_AI_TEST_MODE === "true") {
         const review = reviewSyntheticDraft(req.body);
-        if (!review) return res.status(422).json({success: false,error:"Seller test accepts only the TEST-2027-001 synthetic proposal."});
+        if (!review) return res.status(422).json({success: false,error:"Limited evaluation accepts only the TEST-2027-001 synthetic proposal."});
         return res.json({success:true,readinessReview:review});
       }
 

@@ -192,3 +192,96 @@ test("synthetic test configuration requires explicit model and cannot coexist wi
   assert.equal(configuration(configured).aiEnabled,false);
   assert.throws(()=>configuration({...configured,MARKETPLACE_AI_ENABLED:"true"}),/mutually exclusive/);
 });
+
+test("limited external evaluation needs an explicit valid allowlist and keeps general AI disabled",()=>{
+  const env={MARKETPLACE_ENABLED:"true",MARKETPLACE_PUBLIC_ORIGIN:"https://bidpilot.test",
+    MARKETPLACE_DATABASE_URL:"test",AWS_MARKETPLACE_PRODUCT_CODE:productCode,AWS_MARKETPLACE_PRODUCT_ID:productId,
+    AWS_MARKETPLACE_SELLER_ACCOUNT_ID:sellerAccountId,AWS_MARKETPLACE_QUEUE_URL:"https://sqs.us-east-1.amazonaws.com/"+sellerAccountId+"/test",
+    MARKETPLACE_AI_TEST_MODE:"true",GEMINI_API_KEY:"test",GEMINI_MODEL:"gemini-test"};
+  assert.deepEqual(configuration(env).aiTestBuyerAccounts,[]);
+  assert.equal(configuration(env).freeSampleEnabled,false);
+  assert.equal(configuration({...env,MARKETPLACE_FREE_SAMPLE_ENABLED:"true"}).freeSampleEnabled,true);
+  assert.throws(()=>configuration({...env,MARKETPLACE_AI_TEST_MODE:"false",MARKETPLACE_FREE_SAMPLE_ENABLED:"true"}),/Free sample requires/);
+  assert.deepEqual(configuration({...env,MARKETPLACE_AI_TEST_BUYER_ACCOUNT_IDS:accountId+","+accountId}).aiTestBuyerAccounts,[accountId]);
+  assert.throws(()=>configuration({...env,MARKETPLACE_AI_TEST_BUYER_ACCOUNT_IDS:"*"}),/allowlist/);
+  assert.throws(()=>configuration({...env,MARKETPLACE_AI_TEST_MODE:"false",MARKETPLACE_AI_TEST_BUYER_ACCOUNT_IDS:accountId}),/allowlist/);
+  assert.throws(()=>configuration({...env,MARKETPLACE_AI_TEST_BUYER_ACCOUNT_IDS:Array.from({length:11},(_,i)=>String(100000000000+i)).join(",")}),/allowlist/);
+});
+
+test("invited external test buyer is isolated, licensed, capped, and cannot upload",async t=>{
+  const testConfig={...config,aiEnabled:false,aiTestMode:true,aiTestBuyerAccounts:[accountId],accountAiLimit:20,globalAiLimit:100};
+  let sessionAccount=accountId,active=true,reservations=[],aiCount=0;
+  const fakeStore={
+    getSession:async()=>({email:"fictional@example.invalid",aws_account_id:sessionAccount,active}),
+    reserve:async(account,category,perAccount,global)=>{
+      reservations.push({account,category,perAccount,global});
+      return category==="review" || ++aiCount<=perAccount;
+    }
+  };
+  const app=express();
+  installRoutes(app,testConfig,fakeStore,async()=>{}, {refresh:async()=>{}}, {secureCookies:false});
+  for(const path of ["analyze-opportunity","generate-proposal","readiness-review","parse-document","unknown-ai"]) app.post("/api/"+path,(req,res)=>res.json({success:true}));
+  const server=app.listen(0,"127.0.0.1"); await new Promise(r=>server.once("listening",r)); t.after(()=>new Promise(r=>server.close(r)));
+  const base="http://127.0.0.1:"+server.address().port,cookie="bp_marketplace_session="+token();
+  const post=(path,origin= config.origin,withCookie=true)=>fetch(base+"/api/"+path,{method:"POST",headers:{origin,...(withCookie?{cookie}:{})}});
+  const status=async()=>await (await fetch(base+"/marketplace/session",{headers:{cookie}})).json();
+  assert.equal((await status()).aiTestMode,true);
+  assert.equal((await status()).sampleOnly,true);
+  assert.equal((await status()).aiAccountLimit,3);
+  assert.equal((await status()).aiGlobalLimit,10);
+  assert.equal((await post("analyze-opportunity",config.origin,false)).status,401);
+  assert.equal((await post("analyze-opportunity","https://other.test")).status,403);
+  assert.equal((await post("parse-document")).status,403);
+  assert.equal((await post("unknown-ai")).status,503);
+  active=false;
+  assert.equal((await status()).aiTestMode,false);
+  assert.equal((await post("generate-proposal")).status,403);
+  active=true; sessionAccount="666666666666";
+  assert.equal((await status()).aiTestMode,false);
+  assert.equal((await post("analyze-opportunity")).status,503);
+  assert.equal((await post("readiness-review")).status,503);
+  assert.equal((await post("parse-document")).status,403);
+  assert.equal(reservations.length,0);
+  sessionAccount=accountId;
+  for(const path of ["analyze-opportunity","generate-proposal","generate-proposal"]) assert.equal((await post(path)).status,200);
+  assert.equal((await post("generate-proposal")).status,429);
+  assert.deepEqual(reservations[0],{account:accountId,category:"ai",perAccount:3,global:10});
+  assert.equal((await post("readiness-review")).status,200);
+  assert.equal(reservations.at(-1).category,"review");
+});
+
+test("opt-in fixed sample routes external licensed buyers to separate local quotas even if invited",async t=>{
+  const enabled={...config,aiEnabled:false,aiTestMode:true,freeSampleEnabled:true,aiTestBuyerAccounts:[accountId],
+    sampleAccountLimit:20,sampleGlobalLimit:100};
+  let currentAccount=accountId,active=true,attempts=[],synced=true;
+  const fakeStore={getSession:async()=>({email:"test@example.invalid",aws_account_id:currentAccount,active}),
+    reserve:async(account,category,perAccount,global)=>{attempts.push({account,category,perAccount,global});return attempts.length<5;}};
+  const app=express();
+  installRoutes(app,enabled,fakeStore,async()=>{}, {refresh:async()=>{if(!synced)throw Error("unavailable");}}, {secureCookies:false});
+  for(const path of ["analyze-opportunity","generate-proposal","readiness-review","parse-document","unknown-ai"])
+    app.post("/api/"+path,(req,res)=>res.json({local:res.locals.freeSample===true}));
+  const server=app.listen(0,"127.0.0.1"); await new Promise(r=>server.once("listening",r)); t.after(()=>new Promise(r=>server.close(r)));
+  const base="http://127.0.0.1:"+server.address().port,cookie="bp_marketplace_session="+token();
+  const post=(path,origin=config.origin,withCookie=true)=>fetch(base+"/api/"+path,{method:"POST",headers:{origin,...(withCookie?{cookie}:{})}});
+  const session=async()=>await (await fetch(base+"/marketplace/session",{headers:{cookie}})).json();
+  assert.equal((await session()).localSampleMode,true);
+  assert.equal((await session()).aiTestMode,false);
+  assert.equal((await post("analyze-opportunity",config.origin,false)).status,401);
+  assert.equal((await post("analyze-opportunity","https://other.test")).status,403);
+  assert.equal((await post("parse-document")).status,403);
+  assert.equal((await post("unknown-ai")).status,503);
+  active=false; assert.equal((await post("generate-proposal")).status,403); assert.equal((await session()).localSampleMode,false);
+  active=true; synced=false; assert.equal((await post("readiness-review")).status,503); synced=true;
+  for(const path of ["analyze-opportunity","generate-proposal","readiness-review"]) {
+    const res=await post(path); assert.equal(res.status,200); assert.deepEqual(await res.json(),{local:true});
+  }
+  assert.deepEqual(attempts[0],{account:accountId,category:"sample",perAccount:20,global:100});
+  currentAccount=sellerAccountId;
+  assert.equal((await session()).localSampleMode,false);
+  assert.equal((await session()).aiTestMode,true);
+  const seller=await post("generate-proposal"); assert.equal(seller.status,200); assert.deepEqual(await seller.json(),{local:false});
+  assert.equal(attempts.at(-1).category,"ai");
+  currentAccount=accountId;
+  assert.equal((await post("generate-proposal")).status,429);
+  const privacy=await fetch(base+"/marketplace/privacy"); assert.equal(privacy.status,200); assert.match(await privacy.text(),/Privacy and data notice/);
+});

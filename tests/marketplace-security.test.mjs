@@ -4,7 +4,7 @@ import express from "express";
 import { PGlite } from "@electric-sql/pglite";
 import { createStore, SCHEMA, digest, token, hashPassword } from "../server/marketplace/core.mjs";
 import { AUDIT_SCHEMA, assertAuditRole, createAuditWriter, auditSubject } from "../server/marketplace/audit.mjs";
-import { RUNTIME_GRANTS } from "../server/marketplace/securityMigration.mjs";
+import { RUNTIME_GRANTS, migrateSecurity } from "../server/marketplace/securityMigration.mjs";
 import { notificationConfiguration, createEmailSender, createNotificationWorker } from "../server/marketplace/notification.mjs";
 import { retentionMaintenance } from "../server/marketplace/retention.mjs";
 import { configuration, installRoutes } from "../server/marketplace/index.mjs";
@@ -143,4 +143,10 @@ test("retention dry run and apply delete only expired inactive account data, pre
   assert.equal((await db.query("SELECT count(*)::int n FROM bp_mp_licenses")).rows[0].n,2);
   assert.equal(await store.notificationStatus(expired),null);
   assert.equal((await db.query("SELECT event_type FROM bp_mp_security.audit_log")).rows[0].event_type,"RETENTION_PURGE");
+});
+
+test("migration accepts a disabled permission group but rejects elevated attributes",async()=>{
+  const calls=[];const db={query:async(sql)=>{calls.push(sql);return {rows:sql.startsWith("SELECT rolcanlogin")?[{rolcanlogin:false,rolsuper:false,rolcreaterole:false,rolcreatedb:false,rolbypassrls:false}]:[]};}};
+  await migrateSecurity(db);assert.equal(calls.at(-1),"COMMIT");assert.ok(calls.includes(RUNTIME_GRANTS));
+  await assert.rejects(migrateSecurity({query:async()=>({rows:[{rolcanlogin:false,rolcreaterole:true}]})}),/nonprivileged runtime permission role/);
 });

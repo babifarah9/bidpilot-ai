@@ -50,11 +50,20 @@ not an immutable external archive or protection against a compromised DB owner.
 1. Use a temporary isolated schema-only Neon test branch (or isolated local
    PostgreSQL) and synthetic data. Check remaining Free usage before enabling a
    branch endpoint. Use the direct URL as administrator. Keep all secrets private.
-2. Create the restricted login using SQL as database owner, not the Neon Console
-   role-creation wizard (which grants elevated membership). Generate a fresh
-   strong password privately. Example syntax (substitute a secret locally):
-   `CREATE ROLE bp_mp_runtime LOGIN PASSWORD 'REPLACE_WITH_SECURE_PASSWORD' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;`
-   Do not use an existing privileged account. The script refuses elevated attributes.
+2. Create a restricted permission role (or direct restricted login) as database
+   owner. For the deployed Neon arrangement, use a passwordless group:
+   `CREATE ROLE bp_mp_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;`
+   Create a separate provider-generated **read_write**, non-admin login
+   `bp_mp_runtime_login` scoped to `neondb` and `public` (all seven public tables
+   currently belong to this app). Grant the permission group to the login:
+   `GRANT bp_mp_runtime TO bp_mp_runtime_login WITH INHERIT TRUE, SET FALSE;`
+   Keep the group NOLOGIN. Never put the actual password in a SQL statement,
+   chat, repository or logs. The ordinary Neon Console role creation wizard
+   grants administrator privileges; use Neon's explicit least-privilege role
+   provisioning instead. Verify role grants against the actual database and
+   rerun the app's audit startup assertion as the login. Do not grant the login
+   membership in the owner role. Reassess the public-schema grants if unrelated
+   tables are added.
 3. Run `node scripts/marketplace-security-migrate.mjs --apply` with
    `MARKETPLACE_ADMIN_DATABASE_URL` set privately to the **direct test-branch**
    owner connection. Review the source in `server/marketplace/securityMigration.mjs`.
